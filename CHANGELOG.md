@@ -8,7 +8,7 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
-## [Unreleased]
+## [0.13.0]
 
 ### Changed
 
