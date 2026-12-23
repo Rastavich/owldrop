@@ -44,7 +44,7 @@ func main() {
 
 	cfg := loadConfig()
 	tele.init(cfg.InstallID, cfg.Telemetry)
-	tele.event("heartbeat")
+	tele.heartbeat(time.Now())
 	if *saveDir != "" {
 		cfg.SaveDir = *saveDir
 		if err := cfg.save(); err != nil {

@@ -193,6 +193,10 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 		app.Quit()
 	}()
 
+	// A shutdown hook, not code after Run: on macOS quitting terminates the
+	// process without returning from Run.
+	app.OnShutdown(tele.flushOnExit)
+
 	err = app.Run()
 	serverCancel()
 	<-serveErr

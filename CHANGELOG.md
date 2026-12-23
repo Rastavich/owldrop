@@ -8,6 +8,20 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
+## [Unreleased]
+
+### Changed
+
+- **Anonymous usage stats count days in use, not launches** — an app that
+  stays in the tray now reports one heartbeat per day, and events from the
+  last minute are sent on quit instead of being lost. Builds from source
+  (version `dev`) no longer report anything.
+
+### Fixed
+
+- **Opting out of usage stats takes effect immediately** — events recorded
+  in the minute before switching them off were still sent.
+
 ## [0.12.0]
 
 ### Changed

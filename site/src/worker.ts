@@ -45,6 +45,21 @@ const DOWNLOADS: Record<string, string> = {
 
 const ID_RE = /^[0-9a-f]{32}$/;
 
+// Rows sent by released apps: no site downloads, no local dev builds.
+const APP_ROWS = "install_id != 'site' AND version != 'dev'";
+
+const BOT_UA = /bot|crawl|spider|slurp|preview|headless|lighthouse/i;
+
+// isPersonDownloading reports whether a /dl hit looks like someone following
+// the link. Browsers mark a followed link with Sec-Fetch-Mode: navigate;
+// crawlers that only fake a browser user agent usually don't. curl and wget
+// count, since people install the packages that way.
+function isPersonDownloading(request: Request): boolean {
+  const ua = request.headers.get('user-agent') ?? '';
+  if (BOT_UA.test(ua)) return false;
+  return /^(curl|wget)\//i.test(ua) || request.headers.get('sec-fetch-mode') === 'navigate';
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -53,7 +68,7 @@ export default {
         return ingest(request, env);
       }
       if (url.pathname === '/dl' && request.method === 'GET') {
-        return download(url, env);
+        return download(request, url, env);
       }
       if (url.pathname === '/stats' || url.pathname === '/stats/') {
         return stats(url, env);
@@ -114,6 +129,9 @@ async function ingest(request: Request, env: Env): Promise<Response> {
   }
   const installID = body.install_id ?? '';
   if (!ID_RE.test(installID)) return json({ error: 'bad install_id' }, 400);
+  const version = String(body.version ?? '').slice(0, 32);
+  // Dev builds up to 0.12.0 still report; accept and discard.
+  if (version === 'dev') return new Response(null, { status: 204 });
   // Per-install daily write cap: one spamming client can't exhaust the D1
   // free-tier quota or inflate the stats.
   const today = dayStart();
@@ -122,7 +140,6 @@ async function ingest(request: Request, env: Env): Promise<Response> {
     .bind(installID, today)
     .first<Count>();
   if ((seen?.n ?? 0) > 1000) return json({ error: 'rate limited' }, 429);
-  const version = String(body.version ?? '').slice(0, 32);
   const platform = String(body.platform ?? '').slice(0, 16);
   const events = (body.events ?? []).slice(0, 100);
   if (events.length === 0) return json({ error: 'no events' }, 400);
@@ -143,12 +160,13 @@ async function ingest(request: Request, env: Env): Promise<Response> {
 
 // --- download counting ----------------------------------------------------
 
-async function download(url: URL, env: Env): Promise<Response> {
+async function download(request: Request, url: URL, env: Env): Promise<Response> {
   const platform = (url.searchParams.get('platform') ?? '').toLowerCase();
   // Object.hasOwn: DOWNLOADS[platform] would otherwise walk the prototype
   // chain (platform=constructor → truthy → 500).
   if (!Object.hasOwn(DOWNLOADS, platform)) return new Response('unknown platform', { status: 404 });
   const target = DOWNLOADS[platform];
+  if (!isPersonDownloading(request)) return Response.redirect(target, 302);
   // Count downloads only while under a generous daily cap so a bot can't
   // burn the D1 write quota; the redirect still works either way.
   const today = dayStart();
@@ -175,8 +193,7 @@ interface Count {
 // One merged day-by-day row: all views keyed by date are folded into this.
 interface DayRow {
   d: string;
-  dau: number; // distinct installs that sent a heartbeat
-  active: number; // distinct installs with any event
+  dau: number; // distinct installs with any event
   received: number;
   sent: number;
   sync: number; // sync items added
@@ -190,113 +207,104 @@ async function stats(url: URL, env: Env): Promise<Response> {
   if (url.searchParams.get('token') !== env.STATS_TOKEN) {
     return json({ error: 'forbidden' }, 401);
   }
-  // ?days= controls the day-by-day window (clamped to 7–365, default 30).
+  // ?days= controls the window (clamped to 7–365, default 30): whole UTC
+  // days, ending with today.
   const raw = parseInt(url.searchParams.get('days') ?? '', 10);
   const days = Number.isFinite(raw) ? Math.min(365, Math.max(7, raw)) : 30;
+  const today = dayStart();
+  const since = today - (days - 1) * 86400;
 
-  const [dau, daily, downloads, newInstalls, installs, versions, funnel, jobs, downloadDaily] = await Promise.all([
-    env.DB.prepare(
-      `SELECT date(ts, 'unixepoch') AS d, COUNT(DISTINCT install_id) AS n
-       FROM events WHERE name = 'heartbeat' AND ts >= unixepoch('now', '-${days} days')
-       GROUP BY d ORDER BY d`,
-    ).all<{ d: string; n: number }>(),
+  const [daily, downloads, newInstalls, installs, active, versions, repeat, downloadDaily] = await Promise.all([
+    // Any event counts towards DAU, not just heartbeats: apps up to 0.12.0
+    // send a heartbeat only at launch and then stay in the tray for weeks.
     env.DB.prepare(
       `SELECT date(ts, 'unixepoch') AS d,
-              COUNT(DISTINCT install_id) AS active,
+              COUNT(DISTINCT install_id) AS dau,
               SUM(CASE WHEN name = 'file_received' THEN 1 ELSE 0 END) AS received,
               SUM(CASE WHEN name = 'file_sent' THEN 1 ELSE 0 END) AS sent,
               SUM(CASE WHEN name = 'sync_item_added' THEN 1 ELSE 0 END) AS sync,
               SUM(CASE WHEN name = 'drop_link_used' THEN 1 ELSE 0 END) AS drop_used,
               SUM(CASE WHEN name = 'drop_link_created' THEN 1 ELSE 0 END) AS drop_created
-       FROM events WHERE install_id != 'site' AND ts >= unixepoch('now', '-${days} days')
+       FROM events WHERE ${APP_ROWS} AND ts >= ?
        GROUP BY d ORDER BY d`,
-    ).all<{ d: string; active: number; received: number; sent: number; sync: number; drop_used: number; drop_created: number }>(),
+    ).bind(since).all<Omit<DayRow, 'downloads' | 'new_installs'>>(),
     env.DB.prepare(
       `SELECT platform, COUNT(*) AS n FROM events WHERE name = 'download'
-       AND ts >= unixepoch('now', '-${days} days') GROUP BY platform ORDER BY n DESC`,
-    ).all<Count & { platform: string }>(),
+       AND ts >= ? GROUP BY platform ORDER BY n DESC`,
+    ).bind(since).all<Count & { platform: string }>(),
     // True "new installs per day": each install's first-ever event, bucketed
     // by day and restricted to the window.
     env.DB.prepare(
       `SELECT date(m, 'unixepoch') AS d, COUNT(*) AS n FROM (
          SELECT install_id, MIN(ts) AS m FROM events
-         WHERE install_id != 'site' GROUP BY install_id
-       ) t WHERE m >= unixepoch('now', '-${days} days') GROUP BY d ORDER BY d`,
-    ).all<{ d: string; n: number }>(),
+         WHERE ${APP_ROWS} GROUP BY install_id
+       ) t WHERE m >= ? GROUP BY d ORDER BY d`,
+    ).bind(since).all<{ d: string; n: number }>(),
+    // Every install ever, those first seen in the window, and how many of
+    // the latter have completed a transfer.
     env.DB.prepare(
-      `SELECT COUNT(DISTINCT install_id) AS n FROM events WHERE install_id != 'site'`,
-    ).first<Count>(),
+      `SELECT COUNT(*) AS total,
+              SUM(m >= ?1) AS fresh,
+              SUM(m >= ?1 AND ok) AS activated
+       FROM (
+         SELECT MIN(ts) AS m, MAX(name IN ${SUCCESS_EVENTS}) AS ok FROM events
+         WHERE ${APP_ROWS} GROUP BY install_id
+       )`,
+    ).bind(since).first<{ total: number; fresh: number | null; activated: number | null }>(),
     env.DB.prepare(
-      `SELECT version, COUNT(DISTINCT install_id) AS n,
-              date(MAX(ts), 'unixepoch') AS last
-       FROM events WHERE install_id != 'site' AND version != ''
-       GROUP BY version ORDER BY n DESC, version DESC LIMIT 20`,
+      `SELECT COUNT(DISTINCT install_id) AS n FROM events WHERE ${APP_ROWS} AND ts >= ?`,
+    ).bind(since).first<Count>(),
+    // One row per install, on the version it reported last: SQLite takes a
+    // bare column (version) from the row that supplied MAX(ts).
+    env.DB.prepare(
+      `SELECT version, COUNT(*) AS n, date(MAX(m), 'unixepoch') AS last FROM (
+         SELECT version, MAX(ts) AS m FROM events
+         WHERE ${APP_ROWS} AND version != '' GROUP BY install_id
+       ) GROUP BY version ORDER BY n DESC, version DESC LIMIT 20`,
     ).all<Count & { version: string; last: string }>(),
     env.DB.prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM events WHERE name = 'download' AND ts >= unixepoch('now', '-30 days')) AS downloads_30d,
-         (SELECT COUNT(DISTINCT install_id) FROM events WHERE name = 'heartbeat' AND install_id != 'site') AS heartbeat_installs,
-         (SELECT COUNT(DISTINCT install_id) FROM events WHERE name IN ${SUCCESS_EVENTS} AND install_id != 'site') AS activated,
-         (SELECT COUNT(*) FROM (
-            SELECT install_id FROM events
-            WHERE name = 'heartbeat' AND install_id != 'site' AND ts >= unixepoch('now', '-13 days')
-            GROUP BY install_id HAVING COUNT(DISTINCT date(ts, 'unixepoch')) >= 2
-         )) AS repeat_14d`,
-    ).first<{ downloads_30d: number; heartbeat_installs: number; activated: number; repeat_14d: number }>(),
-    env.DB.prepare(
-      `SELECT
-         SUM(CASE WHEN name = 'sync_item_added' THEN 1 ELSE 0 END) AS sync_n,
-         SUM(CASE WHEN name = 'drop_link_used' THEN 1 ELSE 0 END) AS drop_used_n,
-         SUM(CASE WHEN name IN ('file_received','file_sent') THEN 1 ELSE 0 END) AS files_n
-       FROM events WHERE ts >= unixepoch('now', '-${days} days') AND install_id != 'site'`,
-    ).first<{ sync_n: number; drop_used_n: number; files_n: number }>(),
+      `SELECT COUNT(*) AS active, SUM(used_days >= 2) AS repeated FROM (
+         SELECT COUNT(DISTINCT date(ts, 'unixepoch')) AS used_days FROM events
+         WHERE ${APP_ROWS} AND ts >= ? GROUP BY install_id
+       )`,
+    ).bind(today - 13 * 86400).first<{ active: number; repeated: number | null }>(),
     env.DB.prepare(
       `SELECT date(ts, 'unixepoch') AS d, COUNT(*) AS n FROM events
-       WHERE name = 'download' AND ts >= unixepoch('now', '-${days} days')
+       WHERE name = 'download' AND ts >= ?
        GROUP BY d ORDER BY d`,
-    ).all<{ d: string; n: number }>(),
+    ).bind(since).all<{ d: string; n: number }>(),
   ]);
 
   // Merge the date-keyed views into one row per day.
-  const empty = (): DayRow => ({ d: '', dau: 0, active: 0, received: 0, sent: 0, sync: 0, drop_used: 0, drop_created: 0, downloads: 0, new_installs: 0 });
   const byDay = new Map<string, DayRow>();
   const day = (d: string): DayRow => {
     let r = byDay.get(d);
-    if (!r) byDay.set(d, (r = empty()));
+    if (!r) byDay.set(d, (r = { d, dau: 0, received: 0, sent: 0, sync: 0, drop_used: 0, drop_created: 0, downloads: 0, new_installs: 0 }));
     return r;
   };
-  for (const x of dau.results ?? []) day(x.d).dau = x.n;
-  for (const x of daily.results ?? []) {
-    const r = day(x.d);
-    r.active = x.active;
-    r.received = x.received;
-    r.sent = x.sent;
-    r.sync = x.sync;
-    r.drop_used = x.drop_used;
-    r.drop_created = x.drop_created;
-  }
+  for (const x of daily.results ?? []) Object.assign(day(x.d), x);
   for (const x of downloadDaily.results ?? []) day(x.d).downloads = x.n;
   for (const x of newInstalls.results ?? []) day(x.d).new_installs = x.n;
-  const daySeries: DayRow[] = [...byDay.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([d, r]) => ({ ...r, d }));
+  // List quiet days as zeros too, starting at the first day with data.
+  const first = [...byDay.keys()].sort()[0];
+  const daySeries: DayRow[] = [];
+  for (let t = since; t <= today; t += 86400) {
+    const d = new Date(t * 1000).toISOString().slice(0, 10);
+    if (first && d >= first) daySeries.push(day(d));
+  }
 
   return html(
     statsPage({
       daySeries,
       downloads: downloads.results ?? [],
-      installs: installs?.n ?? 0,
+      installs: installs?.total ?? 0,
+      active: active?.n ?? 0,
       versions: versions.results ?? [],
       funnel: {
-        downloads_30d: funnel?.downloads_30d ?? 0,
-        heartbeat_installs: funnel?.heartbeat_installs ?? 0,
-        activated: funnel?.activated ?? 0,
-        repeat_14d: funnel?.repeat_14d ?? 0,
-      },
-      jobs: {
-        sync_n: jobs?.sync_n ?? 0,
-        drop_used_n: jobs?.drop_used_n ?? 0,
-        files_n: jobs?.files_n ?? 0,
+        new_installs: installs?.fresh ?? 0,
+        activated: installs?.activated ?? 0,
+        active_14d: repeat?.active ?? 0,
+        repeat_14d: repeat?.repeated ?? 0,
       },
       days,
       token: env.STATS_TOKEN,
@@ -317,20 +325,21 @@ function table(title: string, headers: string[], rows: (string | number)[][]): s
 function statsPage(d: {
   daySeries: DayRow[];
   downloads: { platform: string; n: number }[];
-  installs: number;
+  installs: number; // ever
+  active: number; // in the window
   versions: { version: string; n: number; last: string }[];
-  funnel: { downloads_30d: number; heartbeat_installs: number; activated: number; repeat_14d: number };
-  jobs: { sync_n: number; drop_used_n: number; files_n: number };
+  funnel: { new_installs: number; activated: number; active_14d: number; repeat_14d: number };
   days: number;
   token: string;
 }): string {
-  const dayRows = d.daySeries.map((r) => [r.d, r.dau, r.active, r.received, r.sent, r.sync, r.drop_used, r.drop_created, r.downloads, r.new_installs]);
+  const dayRows = d.daySeries.map((r) => [r.d, r.dau, r.received, r.sent, r.sync, r.drop_used, r.drop_created, r.downloads, r.new_installs]);
   const dlRows = d.downloads.map((r) => [r.platform, r.n]);
   const verRows = d.versions.map((r) => [r.version, r.n, r.last]);
   const range = `<p class="muted">Range: ${[7, 14, 30, 60, 90]
     .map((n) => `<a class="${n === d.days ? 'sel' : ''}" href="/stats?days=${n}&amp;token=${esc(d.token)}">${n}d</a>`)
     .join(' · ')}</p>`;
   const f = d.funnel;
+  const sum = (pick: (r: DayRow) => number) => d.daySeries.reduce((n, r) => n + pick(r), 0);
   const pct = (num: number, den: number) => (den > 0 ? Math.round((num * 100) / den) + '%' : '—');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -351,25 +360,27 @@ function statsPage(d: {
   .muted a.sel { color: #e8ebf3; font-weight: 700; }
 </style></head><body>
 <h1>Owldrop — usage stats</h1>
-<p><span class="big">${esc(d.installs)}</span> installs seen (distinct anonymous install ids)</p>
-<h2>Activation funnel</h2>
+<p><span class="big">${esc(d.active)}</span> installs active in the last ${d.days} days · ${esc(d.installs)} ever seen (distinct anonymous install ids, dev builds excluded)</p>
+${range}
+<h2>Activation funnel (last ${d.days} days)</h2>
 <p class="muted">File send is infrequent — judge activation (first successful transfer) and 14-day repeat, not daily opens.</p>
 <div class="funnel">
-  <div><div class="lbl">Downloads (30d)</div><div class="big">${esc(f.downloads_30d)}</div></div>
-  <div><div class="lbl">Heartbeat installs</div><div class="big">${esc(f.heartbeat_installs)}</div><div class="muted">ran the app at least once</div></div>
-  <div><div class="lbl">Activated (any success)</div><div class="big">${esc(f.activated)}</div><div class="muted">${esc(pct(f.activated, f.heartbeat_installs))} of installs · file / sync / drop-link</div></div>
-  <div><div class="lbl">14-day repeat</div><div class="big">${esc(f.repeat_14d)}</div><div class="muted">${esc(pct(f.repeat_14d, f.heartbeat_installs))} opened on 2+ days</div></div>
+  <div><div class="lbl">Downloads</div><div class="big">${esc(sum((r) => r.downloads))}</div></div>
+  <div><div class="lbl">New installs</div><div class="big">${esc(f.new_installs)}</div><div class="muted">first seen in this range</div></div>
+  <div><div class="lbl">Activated (any success)</div><div class="big">${esc(f.activated)}</div><div class="muted">${esc(pct(f.activated, f.new_installs))} of new installs · file / sync / drop-link</div></div>
+  <div><div class="lbl">14-day repeat</div><div class="big">${esc(f.repeat_14d)}</div><div class="muted">${esc(pct(f.repeat_14d, f.active_14d))} of ${esc(f.active_14d)} installs active in the last 14 days, used on 2+ of them</div></div>
 </div>
+<p class="muted">Downloads recorded before bot filtering was added include crawlers.</p>
 <h2>Jobs (last ${d.days} days)</h2>
 <div class="funnel">
-  <div><div class="lbl">Files transferred</div><div class="big">${esc(d.jobs.files_n)}</div></div>
-  <div><div class="lbl">Sync items</div><div class="big">${esc(d.jobs.sync_n)}</div></div>
-  <div><div class="lbl">Drop-link uploads</div><div class="big">${esc(d.jobs.drop_used_n)}</div></div>
+  <div><div class="lbl">Files transferred</div><div class="big">${esc(sum((r) => r.received + r.sent))}</div></div>
+  <div><div class="lbl">Sync items</div><div class="big">${esc(sum((r) => r.sync))}</div></div>
+  <div><div class="lbl">Drop-link uploads</div><div class="big">${esc(sum((r) => r.drop_used))}</div></div>
 </div>
-${range}
-${table(`Day by day (last ${d.days} days)`, ['date', 'DAU', 'active', 'received', 'sent', 'sync', 'drop uploads', 'drop links created', 'downloads', 'new installs'], dayRows)}
+<p class="muted">Apps up to 0.12.0 also count files from drop links as received.</p>
+${table(`Day by day (last ${d.days} days)`, ['date', 'DAU', 'received', 'sent', 'sync', 'drop uploads', 'drop links created', 'downloads', 'new installs'], dayRows)}
 ${table(`Downloads by platform (last ${d.days} days)`, ['platform', 'count'], dlRows)}
-${table('Versions in the wild', ['version', 'installs', 'last seen (UTC)'], verRows)}
+${table('Versions in the wild (latest per install)', ['version', 'installs', 'last seen (UTC)'], verRows)}
 </body></html>`;
 }
 

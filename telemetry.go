@@ -6,7 +6,8 @@
 //
 // Events are buffered and flushed in batches; failures are dropped silently
 // (telemetry is best-effort and must never affect the app). The user can
-// opt out in Settings (config telemetry=false).
+// opt out in Settings (config telemetry=false). Builds without a release
+// version ("dev") never report.
 package main
 
 import (
@@ -29,6 +30,7 @@ const (
 	telemetryFlushAt     = 20  // events in buffer
 	telemetryBatchMax    = 100 // events per request
 	telemetrySendTimeout = 5 * time.Second
+	telemetryExitTimeout = 2 * time.Second // longest quit may wait for the last flush
 )
 
 type tEvent struct {
@@ -37,12 +39,14 @@ type tEvent struct {
 }
 
 type telemetry struct {
-	mu        sync.Mutex
+	sendMu    sync.Mutex // serializes flushes, so the exit flush also waits for one in flight
+	mu        sync.Mutex // guards the fields below
 	installID string
 	enabled   bool
 	platform  string
 	version   string
 	events    []tEvent
+	beatDay   int64 // UTC day (days since epoch) of the last heartbeat
 	client    *http.Client
 }
 
@@ -57,13 +61,42 @@ func (t *telemetry) init(installID string, enabled bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.installID = installID
-	t.enabled = enabled
 	t.platform = runtime.GOOS
 	t.version = appVersion
+	t.setEnabledLocked(enabled)
 	if t.client == nil {
 		t.client = &http.Client{Timeout: telemetrySendTimeout}
 	}
 	go t.flushLoop()
+}
+
+// setEnabled applies the user's opt-out preference. Opting out also discards
+// events that are still buffered.
+func (t *telemetry) setEnabled(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.setEnabledLocked(on)
+}
+
+func (t *telemetry) setEnabledLocked(on bool) {
+	t.enabled = on && semverish.MatchString(t.version)
+	if !t.enabled {
+		t.events = nil
+	}
+}
+
+// heartbeat records that the app is running, at most once per UTC day. It is
+// called at launch and from flushLoop: the app lives in the tray for weeks,
+// so launches alone would undercount daily users.
+func (t *telemetry) heartbeat(now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	day := now.Unix() / 86400
+	if day == t.beatDay || !t.enabled || t.installID == "" {
+		return
+	}
+	t.beatDay = day
+	t.events = append(t.events, tEvent{Name: "heartbeat", TS: now.Unix()})
 }
 
 // event records one anonymous event, flushing a batch early if it fills up.
@@ -82,8 +115,24 @@ func (t *telemetry) event(name string) {
 // flushLoop drains the buffer on an interval (also covers the tail events
 // that never fill a batch).
 func (t *telemetry) flushLoop() {
-	for range time.Tick(telemetryFlushEvery) {
+	for now := range time.Tick(telemetryFlushEvery) {
+		t.heartbeat(now)
 		t.flush()
+	}
+}
+
+// flushOnExit sends what is still buffered when the app quits, so sessions
+// shorter than telemetryFlushEvery are counted. It gives up after
+// telemetryExitTimeout: a dead network must not hold up quitting.
+func (t *telemetry) flushOnExit() {
+	done := make(chan struct{})
+	go func() {
+		t.flush()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(telemetryExitTimeout):
 	}
 }
 
@@ -91,6 +140,8 @@ func (t *telemetry) flushLoop() {
 // error the batch is dropped rather than retried (avoid hammering a dead
 // endpoint forever).
 func (t *telemetry) flush() {
+	t.sendMu.Lock()
+	defer t.sendMu.Unlock()
 	t.mu.Lock()
 	if len(t.events) == 0 || t.installID == "" {
 		t.mu.Unlock()

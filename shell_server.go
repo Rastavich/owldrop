@@ -61,6 +61,7 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 	}
 	err = <-errCh
 	if errors.Is(err, http.ErrServerClosed) {
+		tele.flushOnExit()
 		return nil // graceful SIGINT/SIGTERM shutdown
 	}
 	return err

@@ -347,21 +347,23 @@ owl fed: [ko-fi.com/X8X51XKA5G](https://ko-fi.com/X8X51XKA5G).
 
 Owldrop reports a minimal anonymous usage stream (app version, OS, event
 name, timestamp, and a random per-install id) to the site's `/api/t`
-endpoint. The stats page tracks an activation funnel (download → heartbeat
+endpoint. The stats page tracks an activation funnel (download → new
 install → first successful transfer → 14-day repeat), not daily opens as
 the product metric. No file names, sizes, content, or sender/recipient
 information ever leaves the machine.
 
-- Events: heartbeat (app start), file_received, file_saved, file_deleted,
-  file_sent, send_failed, drop_link_created, drop_link_used,
-  drop_link_failed, sync_item_added.
+- Builds from source without a release version (`dev`) never report.
+- Events: heartbeat (app start, then once per UTC day while running),
+  file_received, file_saved, file_deleted, file_sent, send_failed,
+  drop_link_created, drop_link_used, drop_link_failed, sync_item_added,
+  tailcat_received.
 - A successful transfer is `file_received`, `file_sent`, `sync_item_added`,
   or `drop_link_used`.
 - Opt out anytime in **Settings → Privacy** (writes `telemetry: false` to
   the config). Off means nothing leaves the machine.
 - The site worker stores events in Cloudflare D1; the stats dashboard lives
   at `https://owldrop.app/stats?token=…` (STATS_TOKEN secret) and download
-  counts come from the site's `/dl` redirect links.
+  counts come from the site's `/dl` redirect links, leaving out bots.
 
 ## License
 

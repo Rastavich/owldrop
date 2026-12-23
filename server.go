@@ -981,9 +981,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Telemetry != nil {
 			s.cfg.Telemetry = *req.Telemetry
-			tele.mu.Lock()
-			tele.enabled = *req.Telemetry
-			tele.mu.Unlock()
+			tele.setEnabled(*req.Telemetry)
 		}
 		if req.NtfyTopic != nil {
 			s.cfg.NtfyTopic = strings.TrimSpace(*req.NtfyTopic)

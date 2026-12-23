@@ -57,7 +57,7 @@
 <main>
   <section class="legal-page">
     <h1 class="page-title">Privacy policy &amp; legal</h1>
-    <p class="page-sub">Last updated <time datetime="2026-08-13">August 13, 2026</time>. In plain language: Owldrop is a peer-to-peer file tool — your files stay on your machines and your tailnet, and the only thing sent to us is a tiny, optional, anonymous usage count.</p>
+    <p class="page-sub">Last updated <time datetime="2026-12-23">December 23, 2026</time>. In plain language: Owldrop is a peer-to-peer file tool — your files stay on your machines and your tailnet, and the only thing sent to us is a tiny, optional, anonymous usage count.</p>
 
     <h2>What Owldrop stores on your machine</h2>
     <p>Almost everything lives on your own device:</p>
@@ -77,7 +77,7 @@
     <ul>
       <li>your app version and operating system,</li>
       <li>a random per-install identifier (generated on first run),</li>
-      <li>an event name and timestamp for events like <code>heartbeat</code>, <code>file_received</code>, <code>file_saved</code>, <code>file_deleted</code>, <code>file_sent</code>, <code>send_failed</code>, <code>drop_link_created</code>, <code>drop_link_used</code>, <code>drop_link_failed</code>, <code>sync_item_added</code>, and <code>tailcat_received</code>.</li>
+      <li>an event name and timestamp for events like <code>heartbeat</code> (at launch, then once a day while the app is running), <code>file_received</code>, <code>file_saved</code>, <code>file_deleted</code>, <code>file_sent</code>, <code>send_failed</code>, <code>drop_link_created</code>, <code>drop_link_used</code>, <code>drop_link_failed</code>, <code>sync_item_added</code>, and <code>tailcat_received</code>.</li>
     </ul>
     <p>It <strong>never</strong> includes file names, file sizes, file contents, recipients, IP addresses, or anything identifying you. Events are sent in small batches and are best-effort — if sending fails, nothing is retried and nothing is queued on your machine. You can turn this off any time in <strong>Settings → “Share anonymous usage stats”</strong>; when off, nothing leaves the machine.</p>
     <p>Telemetry is stored by Cloudflare (D1) and used only for aggregate adoption statistics (install counts, activation — first successful transfer — and 14-day repeat). It is not sold, shared, or used for advertising.</p>
@@ -85,7 +85,7 @@
     <h2>What the website collects</h2>
     <p><code>owldrop.app</code> is a static site. It sets <strong>no cookies</strong>, runs <strong>no advertising or analytics scripts</strong>, and has <strong>no user accounts</strong>. The only things it records:</p>
     <ul>
-      <li><strong>Download counts</strong> — clicking a download link records the platform you chose (Windows, macOS, Linux, Nix). No IP address is stored.</li>
+      <li><strong>Download counts</strong> — clicking a download link records the platform you chose (Windows, macOS, Linux, Nix). Your browser's request headers are checked to leave out bots, but not stored. No IP address is stored.</li>
       <li><strong>App telemetry</strong> — the optional anonymous events described above, from the desktop app.</li>
     </ul>
     <p>The site is hosted on Cloudflare, so standard network/edge metadata (such as connection logs) is handled by Cloudflare under their policies. We do not use that metadata to identify visitors.</p>

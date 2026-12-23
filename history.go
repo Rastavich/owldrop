@@ -96,7 +96,9 @@ func (h *history) recordArrivals(files []waitingFile) {
 		e := historyEvent{ID: newID(), Ts: now, Kind: "arrived", Name: f.Name, Size: f.Size, Source: f.Source}
 		h.events = append(h.events, e)
 		h.active[f.Name] = e.ID
-		tele.event("file_received")
+		if f.Source != "link" { // drop-link uploads report drop_link_used
+			tele.event("file_received")
+		}
 		changed = true
 	}
 	for name, id := range h.active {
