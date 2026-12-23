@@ -22,6 +22,10 @@ notes and publishes this file to the public install repository, where
 - **Quitting on macOS stops "Send to anyone" shares** — the app exited
   before ending its shares, so a share link could keep working after Owldrop
   was closed.
+- **Go 1.27.5 and `golang.org/x/net` 0.64.0** — fix six reachable
+  vulnerabilities in HTTP, upload and JSON handling. The bundled tailcat is
+  rebuilt with both, plus `pkg/sftp` 1.13.13, which stops the recipient of a
+  share from crashing it.
 
 ### Fixed
 

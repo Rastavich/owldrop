@@ -37,9 +37,10 @@ const tailcatModule = "github.com/tailscale/tailcat"
 // picks the fixes up. Minimal version selection only ever moves these up.
 // Drop entries once TailcatVersion's own go.mod requires these versions.
 var securityOverrides = []string{
-	"golang.org/x/net@v0.62.0",              // GO-2026-6866, -6860, -6617, -6612, -6611, -6610
-	"golang.org/x/crypto@v0.59.0",           // advisory fixed after v0.58.0
+	"golang.org/x/net@v0.64.0",              // GO-2026-7052, -7051, -6866, -6860, -6617, -6612, -6611, -6610
+	"golang.org/x/crypto@v0.60.0",           // advisory fixed after v0.58.0; x/net v0.64.0 needs v0.60.0
 	"github.com/klauspost/compress@v1.20.2", // GO-2026-6865
+	"github.com/pkg/sftp@v1.13.13",          // GO-2026-7077
 }
 
 func main() {

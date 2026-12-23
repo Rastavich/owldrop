@@ -20,15 +20,15 @@
       # time (pkg-config) and at runtime.
       guiLibs = with pkgs; [ gtk4 webkitgtk_6_0 ];
 
-      # go.mod requires >= 1.27.4; nixpkgs' go_1_27 still ships an older
+      # go.mod requires >= 1.27.5; nixpkgs' go_1_27 still ships an older
       # 1.27.x, so override the version and source (same pattern as the
       # 1.26.6 override in 2b16f30). GOTOOLCHAIN=local means nix never
       # auto-downloads a toolchain.
       go = pkgs.go_1_27.overrideAttrs (old: {
-        version = "1.27.4";
+        version = "1.27.5";
         src = pkgs.fetchurl {
-          url = "https://go.dev/dl/go1.27.4.src.tar.gz";
-          hash = "sha256-c8+4VxrsDAEXdofbhxY9Rqog6XeWcncokaoXZU2aYJk=";
+          url = "https://go.dev/dl/go1.27.5.src.tar.gz";
+          hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
         };
       });
 
@@ -45,7 +45,7 @@
           cp ${./nix/tailcat/go.sum} go.sum
         '';
         proxyVendor = true;
-        vendorHash = "sha256-QaDCH/xNMqsVYdfuC55z7dx6a8ieeLX+RP2JXSCyrA0=";
+        vendorHash = "sha256-7vZoZPGHTxeXs14OFhX1XepkoeOBUgxxQIYwI/4CPHc=";
         subPackages = [ "cmd/tailcat" ];
         tags = lib.splitString "," (lib.removeSuffix "\n" (builtins.readFile "${tailcat}/build-tags.txt"));
         env.CGO_ENABLED = "0";
@@ -84,7 +84,7 @@
         # proxyVendor downloads the module cache instead — same result, no
         # embed resolution at fetch time.
         proxyVendor = true;
-        vendorHash = "sha256-baswVjzzXkE83V9AQYRZH3h1t/GW00auYWuyHE7fiOw=";
+        vendorHash = "sha256-PsVUPCc6uz23HOhcP18d2BlXkTqhvFUZOjy8uPTk/iY=";
         subPackages = [ "." ];
         # drops_test.go talks to a live tailscaled daemon; not available in
         # the build sandbox (they run fine on a machine with tailscaled).
