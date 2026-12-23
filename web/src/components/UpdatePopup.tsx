@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { getUpdateState } from '../api';
-import { confirmStore, pickerStore, useStore } from '../store';
+import { confirmStore, pickerStore, tailcatReceiveStore, useStore } from '../store';
 import { DOWNLOAD_URL, installInPlace } from '../updates';
+import ExternalLink from './ExternalLink';
+import Modal from './Modal';
 
 // UpdatePopup is the one interruption that tells the user a newer release
 // exists and lets them install it without opening Settings. It asks once per
@@ -16,9 +18,10 @@ export default function UpdatePopup() {
   // rather than stack a second overlay on top of it.
   const confirmOpen = useStore(confirmStore, (s) => s.open);
   const pickerOpen = useStore(pickerStore, (s) => s.open);
+  const receiveOpen = useStore(tailcatReceiveStore, (s) => s.open);
 
   const latest = update?.latest ?? '';
-  const hidden = !update?.available || !latest || latest === dismissed || confirmOpen || pickerOpen;
+  const hidden = !update?.available || !latest || latest === dismissed || confirmOpen || pickerOpen || receiveOpen;
   if (hidden) return null;
 
   const downloading = update.state === 'downloading' || update.state === 'installed';
@@ -40,42 +43,39 @@ export default function UpdatePopup() {
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="modal update-popup">
-        <div className="modal-head">
-          <span className="modal-title">New version available</span>
-          <button className="btn x" onClick={later} disabled={downloading} aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <div className="modal-body">
-          <p className="update-lead">
-            Owldrop <strong>{latest}</strong> is out — you're running {update.current}.
-          </p>
-          <p className="update-hint">
-            {downloading
-              ? 'Downloading the update — the app restarts into it when it is ready.'
-              : update.autoInstall
-                ? 'Owldrop replaces itself in place and restarts. Files already in your inbox are kept.'
-                : 'This build does not update itself. Download the release for your platform and install it over this one.'}
-          </p>
-        </div>
-        <div className="modal-foot">
+    <Modal
+      title="New version available"
+      className="compact"
+      onClose={later}
+      locked={downloading}
+      foot={
+        <>
           <span className="spacer" />
           <button className="btn ghost" onClick={later} disabled={downloading}>
             Later
           </button>
           {update.autoInstall ? (
-            <button className="btn" onClick={install} disabled={busy || downloading}>
+            <button className="btn" data-autofocus onClick={install} disabled={busy || downloading}>
               {actionLabel}
             </button>
           ) : (
-            <a className="btn" href={DOWNLOAD_URL} target="_blank" rel="noopener">
+            <ExternalLink className="btn" href={DOWNLOAD_URL}>
               Download the latest version
-            </a>
+            </ExternalLink>
           )}
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <p className="update-lead">
+        Owldrop <strong>{latest}</strong> is out — you're running {update.current}.
+      </p>
+      <p className="update-hint">
+        {downloading
+          ? 'Downloading the update — the app restarts into it when it is ready.'
+          : update.autoInstall
+            ? 'Owldrop replaces itself in place and restarts. Files already in your inbox are kept.'
+            : 'This build does not update itself. Download the release for your platform and install it over this one.'}
+      </p>
+    </Modal>
   );
 }

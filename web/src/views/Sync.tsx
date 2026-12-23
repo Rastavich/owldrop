@@ -2,26 +2,45 @@
 // visible on every device that can open the app (tailnet/LAN) — changes
 // arrive live over SSE while the page is open.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   addSyncText,
   clearSync,
   CONFIG,
   deleteSyncItem,
   getSync,
+  IS_SHELL,
   uploadSyncFile,
 } from '../api';
-import { toast } from '../store';
-import { fmtSize } from '../utils';
+import QueryStatus from '../components/QueryStatus';
+import { confirmDialog, toast } from '../store';
+import { chipClass, chipLabel, copyText, errText, fmtAge, fmtSize } from '../utils';
 import type { SyncItem } from '../types';
+
+// http(s) links in posted text become clickable in a browser. The desktop
+// webview can't open arbitrary links, so there they stay text (use Copy).
+function linkify(text: string): ReactNode {
+  if (IS_SHELL) return text;
+  return text.split(/(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]}])/).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noopener noreferrer">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
 
 export default function Sync() {
   const queryClient = useQueryClient();
-  const { data: items = [] } = useQuery({ queryKey: ['sync'], queryFn: getSync, refetchInterval: 15000 });
+  const syncQuery = useQuery({ queryKey: ['sync'], queryFn: getSync, refetchInterval: 15000 });
+  const items = syncQuery.data ?? [];
   const [text, setText] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['sync'] });
+  const onError = (e: Error) => toast(e.message, undefined, 'err');
 
   const postText = useMutation({
     mutationFn: addSyncText,
@@ -29,24 +48,15 @@ export default function Sync() {
       setText('');
       invalidate();
     },
-    onError: (e: Error) => toast(e.message, undefined, 'err'),
+    onError,
   });
+  const uploadFile = useMutation({ mutationFn: uploadSyncFile, onSuccess: invalidate, onError });
+  const remove = useMutation({ mutationFn: deleteSyncItem, onSuccess: invalidate, onError });
+  const clearAll = useMutation({ mutationFn: clearSync, onSuccess: invalidate, onError });
 
-  const uploadFile = useMutation({
-    mutationFn: uploadSyncFile,
-    onSuccess: invalidate,
-    onError: (e: Error) => toast(e.message, undefined, 'err'),
-  });
-
-  const remove = useMutation({
-    mutationFn: deleteSyncItem,
-    onSuccess: invalidate,
-  });
-
-  const clearAll = useMutation({
-    mutationFn: clearSync,
-    onSuccess: invalidate,
-  });
+  const post = () => {
+    if (text.trim() && !postText.isPending) postText.mutate(text);
+  };
 
   const download = async (it: SyncItem) => {
     try {
@@ -60,50 +70,44 @@ export default function Sync() {
       a.href = url;
       a.download = it.name ?? 'file';
       a.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (e) {
-      toast(String(e), undefined, 'err');
+      toast(`Couldn't download ${it.name ?? 'file'}: ${errText(e)}`, undefined, 'err');
     }
   };
 
   return (
-    <div className="pane">
-      <div className="toolbar">
+    <section className="pane">
+      <div className="page-head">
         <h2>Sync</h2>
-        <span className="sub2 muted">
-          Shared board — pasted text and files appear on every device that can reach this app
-          ({items.length} item{items.length === 1 ? '' : 's'})
-        </span>
-        <button
-          className="btn ghost mini"
-          disabled={items.length === 0 || clearAll.isPending}
-          onClick={() => clearAll.mutate()}
-        >
-          Clear all
-        </button>
+        <p className="muted">A shared board: what you post shows up on every device that can open this app.</p>
       </div>
 
-      <div className="sync-compose">
+      <div className="card">
         <textarea
           className="sync-input"
-          placeholder="Paste text, a link, a code snippet… it shows up on every device instantly"
+          aria-label="Text to post"
+          placeholder="Paste text, a link, a code snippet…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
               e.preventDefault();
-              if (text.trim()) postText.mutate(text);
+              post();
             }
           }}
           rows={3}
         />
-        <div className="row">
-          <button className="btn" disabled={!text.trim() || postText.isPending} onClick={() => postText.mutate(text)}>
+        <div className="field-row">
+          <button className="btn" disabled={!text.trim() || postText.isPending} onClick={post}>
             Post
           </button>
           <button className="btn ghost" disabled={uploadFile.isPending} onClick={() => fileRef.current?.click()}>
-            {uploadFile.isPending ? 'Uploading…' : 'Upload file'}
+            {uploadFile.isPending ? 'Uploading…' : 'Upload file…'}
           </button>
+          <span className="hint keys">
+            <kbd>Ctrl</kbd> <kbd>Enter</kbd> to post
+          </span>
           <input
             ref={fileRef}
             type="file"
@@ -114,45 +118,63 @@ export default function Sync() {
               e.target.value = '';
             }}
           />
+          <span className="spacer" />
+          {items.length > 0 && (
+            <button
+              className="btn mini danger"
+              disabled={clearAll.isPending}
+              onClick={() =>
+                confirmDialog(
+                  'Clear the board?',
+                  `This removes ${items.length === 1 ? 'the item' : `all ${items.length} items`} for every device.`,
+                  'Clear all',
+                  () => clearAll.mutate(),
+                )
+              }
+            >
+              Clear all
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="list">
-        {items.length === 0 && (
-          <p className="muted">
-            Nothing on the board yet. Post a link from your laptop and pick it up on your phone — or the
-            other way around.
-          </p>
-        )}
-        {items.map((it) => (
-          <div key={it.id} className="row sync-item">
-            {it.kind === 'text' ? (
-              <div className="sync-text">
-                <pre className="sync-pre">{it.text}</pre>
-                <button
-                  className="btn ghost mini"
-                  onClick={() => {
-                    navigator.clipboard.writeText(it.text ?? '').then(() => toast('Copied'));
-                  }}
-                >
-                  Copy
+      {!syncQuery.data ? (
+        <QueryStatus query={syncQuery} what="the board" />
+      ) : items.length === 0 ? (
+        <div className="empty small">
+          <p className="t">Nothing on the board yet</p>
+          <p className="s">Post a link from your laptop and pick it up on your phone, or the other way around.</p>
+        </div>
+      ) : (
+        <div className="list">
+          {items.map((it) => (
+            <div key={it.id} className="row">
+              {it.kind === 'file' && <div className={'chip ' + chipClass(it.name ?? '')}>{chipLabel(it.name ?? '')}</div>}
+              <div className="meta">
+                {it.kind === 'text' ? <pre className="sync-pre">{linkify(it.text ?? '')}</pre> : <div className="name">{it.name}</div>}
+                <div className="sub">
+                  {it.kind === 'file' && fmtSize(it.size ?? 0) + ' · '}
+                  <span title={new Date(it.createdAt).toLocaleString()}>{fmtAge(it.createdAt)}</span>
+                </div>
+              </div>
+              <div className="actions">
+                {it.kind === 'text' ? (
+                  <button className="btn mini" onClick={() => copyText(it.text ?? '')}>
+                    Copy
+                  </button>
+                ) : (
+                  <button className="btn mini" onClick={() => download(it)}>
+                    Download
+                  </button>
+                )}
+                <button className="btn x" onClick={() => remove.mutate(it.id)} aria-label="Remove from the board" title="Remove">
+                  ✕
                 </button>
               </div>
-            ) : (
-              <div className="sync-file">
-                <span className="name">{it.name}</span>
-                <span className="meta muted">{fmtSize(it.size ?? 0)}</span>
-                <button className="btn mini" onClick={() => download(it)}>
-                  Download
-                </button>
-              </div>
-            )}
-            <button className="btn ghost mini" onClick={() => remove.mutate(it.id)} title="Remove">
-              ✕
-            </button>
-          </div>
-        ))}
-      </div>
-    </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

@@ -387,8 +387,13 @@ func (s *server) handleDropPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := s.drops.get(token)
-	html := strings.ReplaceAll(dropPageHTML, "__NAME__", htmlEscape(l.Name))
-	html = strings.ReplaceAll(html, "__EXPIRES__", l.Expires.Format("Mon 2 Jan 15:04"))
+	// The name is a label for whoever uploads, not the recipient.
+	who := ""
+	if l.Name != "" {
+		who = "Link for <b>" + htmlEscape(l.Name) + "</b> · "
+	}
+	html := strings.ReplaceAll(dropPageHTML, "__WHO__", who)
+	html = strings.ReplaceAll(html, "__EXPIRES__", l.Expires.UTC().Format(time.RFC3339))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	io.WriteString(w, html)
@@ -703,9 +708,11 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-ap
 .card{width:100%;max-width:460px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:26px;text-align:center}
 h1{margin:0 0 6px;font-size:20px}
 .meta{color:var(--muted);font-size:13px;margin-bottom:22px}
-.drop{border:1.5px dashed #2c3550;border-radius:12px;padding:36px 18px;cursor:pointer;transition:border-color .15s,background .15s}
+.drop{display:block;width:100%;border:1.5px dashed #2c3550;border-radius:12px;padding:36px 18px;background:none;color:inherit;font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.drop:focus-visible{outline:2px solid #8f99ff;outline-offset:2px}
+.drop:disabled{opacity:.5;cursor:default}
 .drop.over{border-color:var(--accent);background:rgba(95,108,255,.08)}
-.drop p{margin:0;color:var(--muted)}
+.drop span{display:block;color:var(--muted)}
 .drop .t{color:var(--text);font-weight:600;margin-bottom:4px}
 #status{margin-top:18px;font-size:13.5px;min-height:22px}
 #status.ok{color:var(--green)}
@@ -718,14 +725,14 @@ h1{margin:0 0 6px;font-size:20px}
 <body>
 <div class="card">
   <h1>Send a file</h1>
-  <p class="meta" id="meta">to <b>__NAME__</b> · link expires __EXPIRES__</p>
-  <div class="drop" id="drop">
-    <p class="t">Drop files or a folder here</p>
-    <p>or click to choose</p>
-  </div>
+  <p class="meta">__WHO__Expires <time id="expires" datetime="__EXPIRES__"></time></p>
+  <button type="button" class="drop" id="drop">
+    <span class="t">Choose files</span>
+    <span>or drop files or a folder here</span>
+  </button>
   <input type="file" id="file" multiple hidden>
   <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
-  <div id="status"></div>
+  <div id="status" role="status"></div>
 </div>
 <script>
 const token = location.pathname.split('/')[2];
@@ -733,24 +740,56 @@ const drop = document.getElementById('drop');
 const status = document.getElementById('status');
 const bar = document.getElementById('bar');
 const fill = document.getElementById('fill');
+const expires = document.getElementById('expires');
+// In the visitor's own time zone.
+expires.textContent = new Date(expires.dateTime).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 function setStatus(msg, kind) { status.textContent = msg; status.className = kind || ''; }
 drop.addEventListener('click', () => document.getElementById('file').click());
-document.getElementById('file').addEventListener('change', e => { if (e.target.files.length) send(Array.from(e.target.files)); e.target.value = ''; });
-drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) send(Array.from(e.dataTransfer.files)); });
+document.getElementById('file').addEventListener('change', e => { send(Array.from(e.target.files, file => ({ file, path: file.name }))); e.target.value = ''; });
+// The whole page accepts drops: a miss would make the browser open the file.
+document.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+document.addEventListener('drop', async e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  if (drop.disabled) return;
+  // Entries must be read before the first await: the event's data is gone after.
+  const entries = Array.from(e.dataTransfer.items, i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  const files = [];
+  try {
+    for (const entry of entries) await walk(entry, files);
+  } catch (err) {
+    setStatus('Could not read the dropped files: ' + err.message, 'err');
+    return;
+  }
+  if (files.length) send(files);
+  else if (entries.length) setStatus('That folder is empty.', 'err');
+});
+// walk collects every file under a dropped file or folder, with its path.
+async function walk(entry, out) {
+  const path = entry.fullPath.replace(/^\//, '');
+  if (entry.isFile) {
+    out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), path });
+    return;
+  }
+  const reader = entry.createReader();
+  for (;;) { // readEntries returns the list in chunks
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) return;
+    for (const child of batch) await walk(child, out);
+  }
+}
 async function send(files) {
-  if (!files.length) return;
+  if (!files.length || drop.disabled) return;
   const fd = new FormData();
-  for (const file of files) {
+  for (const { file, path } of files) {
     // Go's multipart parser strips paths from part filenames, so the folder
     // structure travels in a parallel 'path' field; the server re-zips it.
     fd.append('file', file, file.name);
-    fd.append('path', file.webkitRelativePath || file.name);
+    fd.append('path', path);
   }
-  const first = files[0];
-  const what = files.length > 1 ? files.length + ' files'
-    : (first.webkitRelativePath ? first.webkitRelativePath.split('/')[0] + ' folder' : first.name);
+  const what = files.length > 1 ? files.length + ' files' : files[0].file.name;
+  drop.disabled = true; // one upload at a time: each uses up the link
   setStatus('Uploading ' + what + '…');
   bar.classList.add('on');
   fill.style.width = '0';
@@ -765,12 +804,12 @@ async function send(files) {
       xhr.send(fd);
     });
     bar.classList.remove('on');
-    const n = data && data.names ? data.names.length : 1;
-    setStatus('Sent! ' + (n > 1 ? n + ' files arrived' : what + ' arrived') + '. You can close this page.', 'ok');
+    setStatus('Sent! ' + what + ' arrived. You can close this page.', 'ok');
   } catch (e) {
     bar.classList.remove('on');
     setStatus(e.message, 'err');
   }
+  drop.disabled = false;
 }
 </script>
 </body>

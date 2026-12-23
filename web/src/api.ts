@@ -48,16 +48,23 @@ export async function api<T>(path: string, opts: ApiOpts = {}): Promise<T> {
     headers,
     body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body,
   });
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (opts.method && opts.method !== 'GET' && res.status === 403 && !reloadedOn403) {
       reloadedOn403 = true;
       window.location.reload();
       return await new Promise<never>(() => {}); // the page is reloading
     }
-    throw new Error(data.error || 'HTTP ' + res.status);
+    // Errors come as {"error": …} or, for rejected input, as plain text.
+    const text = await res.text().catch(() => '');
+    let msg = text.trim();
+    try {
+      msg = JSON.parse(text).error;
+    } catch {
+      /* plain text */
+    }
+    throw new Error(msg || 'HTTP ' + res.status);
   }
-  return data as T;
+  return (await res.json().catch(() => ({}))) as T;
 }
 
 export const getInbox = () => api<{ files: WaitingFile[] }>('/api/inbox').then((r) => r.files);

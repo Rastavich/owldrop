@@ -1,49 +1,45 @@
-import { closeConfirm, confirmDialog, confirmStore, useStore } from '../store';
+import { closeConfirm, confirmDialog, confirmStore, toast, useStore } from '../store';
 import { openPath } from '../api';
-import { riskyPath } from '../utils';
+import { errText, riskyPath } from '../utils';
+import Modal from './Modal';
 
 export default function ConfirmModal() {
   const c = useStore(confirmStore, (s) => s);
   if (!c.open) return null;
   return (
-    <div className="modal-overlay">
-      <div className="modal">
-        <div className="modal-head">
-          <span className="modal-title">{c.title}</span>
-          <button className="btn x" onClick={closeConfirm}>
-            ✕
-          </button>
-        </div>
-        <div className="modal-body">
-          <p className="confirm-text">{c.text}</p>
-        </div>
-        <div className="modal-foot">
+    <Modal
+      title={c.title}
+      className="compact"
+      onClose={closeConfirm}
+      foot={
+        <>
           <span className="spacer" />
-          <button className="btn ghost" onClick={closeConfirm}>
+          <button className="btn ghost" data-autofocus onClick={closeConfirm}>
             Cancel
           </button>
           <button
-            className="btn"
+            className="btn destructive"
             onClick={() => {
               const fn = c.onYes;
               closeConfirm();
               fn?.();
             }}
           >
-            {c.yesLabel || 'Open anyway'}
+            {c.yesLabel}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <p className="confirm-text">{c.text}</p>
+    </Modal>
   );
 }
 
-// Open a path, asking first when the extension can execute code. The
-// original single-file UI had this wired but never called it; History's
-// Open button uses it so the README's "risky file" safety promise holds.
+// Open a path, asking first when the extension can execute code. Every Open
+// button goes through here so the README's "risky file" safety promise holds.
 export function openPathWithWarning(path: string) {
   const doOpen = () => {
-    openPath(path).catch(() => {});
+    openPath(path).catch((e) => toast("Couldn't open " + path + ': ' + errText(e), undefined, 'err'));
   };
   if (riskyPath(path)) {
     confirmDialog(

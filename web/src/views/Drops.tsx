@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   createDropLink,
   getDropLinks,
@@ -8,218 +8,258 @@ import {
   setDropLinkAutoSave,
   setFunnel,
 } from '../api';
+import QueryStatus from '../components/QueryStatus';
 import { toast } from '../store';
-import { copyText, fmtAge } from '../utils';
+import { copyText, errText, fmtAge } from '../utils';
 import type { DropLink } from '../types';
 
 type LinkState = 'active' | 'revoked' | 'expired' | 'used';
 
 function linkState(l: DropLink): LinkState {
   if (l.revoked) return 'revoked';
-  if (l.expired) return 'expired';
+  if (l.expired || new Date(l.expires).getTime() <= Date.now()) return 'expired';
   if (l.maxUses > 0 && l.uses >= l.maxUses) return 'used';
   return 'active';
 }
 
 export default function Drops() {
   const qc = useQueryClient();
-  const { data: links = [] } = useQuery({ queryKey: ['droplinks'], queryFn: getDropLinks });
+  const linksQuery = useQuery({ queryKey: ['droplinks'], queryFn: getDropLinks });
+  const links = linksQuery.data ?? [];
   const { data: funnel } = useQuery({ queryKey: ['funnel'], queryFn: getFunnel });
   const [name, setName] = useState('');
   const [ttl, setTtl] = useState(60);
   const [single, setSingle] = useState(true);
   const [ratePerMin, setRatePerMin] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [funnelBusy, setFunnelBusy] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [, tick] = useState(0);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['droplinks'] });
+
+  // Keep "expires in" and the use counts current while the tab is open.
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      tick((n) => n + 1);
+      refresh();
+    }, 15000);
+    return () => window.clearInterval(t);
+  }, []);
+
   const create = async () => {
+    setCreating(true);
     try {
       const res = await createDropLink(name.trim(), ttl, single ? 1 : 0, ratePerMin);
       setName('');
-      await copyText(res.shareUrl || res.publicUrl || res.url, true);
-      toast(res.publicUrl ? 'Public link copied' : 'Link copied (tailnet only — enable Public access for anyone on the internet)');
-      qc.invalidateQueries({ queryKey: ['droplinks'] });
+      const copied = await copyText(res.shareUrl, true);
+      const what = res.publicUrl ? 'Public link' : 'Link';
+      toast(what + (copied ? ' created and copied' : ' created') + (res.publicUrl ? '' : ' — it only works on your own network until public access is on'));
+      refresh();
     } catch (e) {
-      toast("Couldn't create link: " + (e instanceof Error ? e.message : e), undefined, 'err');
+      toast("Couldn't create link: " + errText(e), undefined, 'err');
     }
+    setCreating(false);
   };
-  const [funnelBusy, setFunnelBusy] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
-  const activeLinks = links.filter((l) => linkState(l) === 'active');
-  const archivedCount = links.length - activeLinks.length;
 
   const toggleFunnel = async (want: boolean) => {
     setFunnelBusy(true);
     try {
       const res = await setFunnel(want);
       qc.setQueryData(['funnel'], res);
-      qc.invalidateQueries({ queryKey: ['droplinks'] });
-      toast(want ? 'Public access enabled — drop links are now reachable over the internet' : 'Public access disabled');
+      refresh();
+      toast(want ? 'Public access on — drop links now work over the internet' : 'Public access off');
     } catch (e) {
       qc.invalidateQueries({ queryKey: ['funnel'] });
-      toast('Funnel: ' + (e instanceof Error ? e.message : e), undefined, 'err');
+      toast("Couldn't change public access: " + errText(e), undefined, 'err');
     }
     setFunnelBusy(false);
   };
 
-  const [ruleDirs, setRuleDirs] = useState<Record<string, string>>({});
-
-  const saveRule = async (token: string) => {
-    const dir = (ruleDirs[token] ?? '').trim();
-    try {
-      const res = await setDropLinkAutoSave(token, dir);
-      setRuleDirs((m) => ({ ...m, [token]: res.autoSaveDir }));
-      qc.invalidateQueries({ queryKey: ['droplinks'] });
-      toast(dir ? 'Files via this link will auto-save to ' + dir : 'Auto-save rule removed');
-    } catch (e) {
-      toast('Auto-save: ' + (e instanceof Error ? e.message : e), undefined, 'err');
-    }
-  };
-
-  const revoke = async (token: string) => {
-    try {
-      await revokeDropLink(token);
-      toast('Link revoked');
-      qc.invalidateQueries({ queryKey: ['droplinks'] });
-    } catch (e) {
-      toast("Couldn't revoke link: " + (e instanceof Error ? e.message : e), undefined, 'err');
-    }
-  };
+  const active = links.filter((l) => linkState(l) === 'active');
+  const archived = links.filter((l) => linkState(l) !== 'active');
 
   return (
     <section className="pane">
-      <div className="settings-hrow">
-        <h3>Drop links</h3>
-        {archivedCount > 0 && (
-          <button className="btn ghost mini" onClick={() => setShowArchived(!showArchived)}>
-            {showArchived ? 'Hide archived' : `Show archived (${archivedCount})`}
-          </button>
-        )}
+      <div className="page-head">
+        <h2>Drop links</h2>
+        <p className="muted">Send someone a link and they can drop files into your inbox from any browser.</p>
       </div>
-      <p className="sub2">
-        Create a short-lived link — anyone who opens it can drop a file into your inbox from a browser, no Tailscale
-        needed. It expires or dies after its first use, and you can revoke it anytime.
-      </p>
-      <div className="funnelrow">
-        <div className="funnel-info">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!funnel?.enabled}
-              disabled={funnelBusy}
-              onChange={(e) => toggleFunnel(e.target.checked)}
-            />
-            Public access (Funnel)
-          </label>
-          {funnel?.url && (
-            <p className="sub2">
-              {funnel.url}
-              {funnel.enabled ? ' — public drop links live here' : ''}
-            </p>
+
+      <div className="card">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!!funnel?.enabled}
+            disabled={!funnel || funnelBusy}
+            onChange={(e) => toggleFunnel(e.target.checked)}
+          />
+          Public access (Tailscale Funnel)
+        </label>
+        <p className="sub2">
+          {funnel?.enabled
+            ? 'Links work for anyone on the internet, no Tailscale needed. Only the drop pages are exposed, never this app.'
+            : 'Off: links only open on devices that can already reach this machine. Turn on to let anyone with a link send you files. Only the drop pages are exposed, never this app.'}
+        </p>
+      </div>
+
+      <form
+        className="card dropform"
+        onSubmit={(e) => {
+          e.preventDefault();
+          create();
+        }}
+      >
+        <label className="field grow">
+          <span>From (optional)</span>
+          <input
+            className="search"
+            type="text"
+            placeholder="Who will use it"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </label>
+        <label className="field">
+          <span>Expires after</span>
+          <select className="search" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+            <option value="5">5 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="1440">1 day</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Upload limit</span>
+          <select className="search" value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
+            <option value="0">No limit</option>
+            <option value="1">1 per minute</option>
+            <option value="3">3 per minute</option>
+            <option value="5">5 per minute</option>
+            <option value="10">10 per minute</option>
+          </select>
+        </label>
+        <label className="check" title="The link stops working after one upload, which can hold several files">
+          <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} /> One upload only
+        </label>
+        <button className="btn" type="submit" disabled={creating}>
+          {creating ? 'Creating…' : 'Create link'}
+        </button>
+      </form>
+
+      {!linksQuery.data ? (
+        <QueryStatus query={linksQuery} what="your drop links" />
+      ) : (
+        <>
+          <div className="drop-links">
+            {active.map((l) => (
+              <LinkCard key={l.token} link={l} showPublic={!!funnel?.enabled} onChange={refresh} />
+            ))}
+            {active.length === 0 && (
+              <div className="empty small">
+                <p className="t">No active links</p>
+                <p className="s">Create one above. It is copied for you, ready to paste into a chat.</p>
+              </div>
+            )}
+          </div>
+          {archived.length > 0 && (
+            <div className="archived">
+              <button className="btn ghost mini" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+                {showArchived ? 'Hide' : 'Show'} old links ({archived.length})
+              </button>
+              {showArchived &&
+                archived.map((l) => (
+                  <div key={l.token} className="droplink dead">
+                    <div className="dl-head">
+                      <span className="dl-name">{l.name || 'Unnamed link'}</span>
+                      <span className="dl-meta">{linkState(l)}</span>
+                    </div>
+                  </div>
+                ))}
+            </div>
           )}
-          <p className="sub2">
-            Makes drop links reachable at your public <code>*.ts.net</code> URL. Only the drop pages are ever exposed.
-            Free — runs on your own machine.
-          </p>
-        </div>
-        {funnel?.url && (
-          <button className="btn ghost" onClick={() => copyText(funnel.url ?? '')}>
-            Copy public URL
-          </button>
-        )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function LinkCard({ link: l, showPublic, onChange }: { link: DropLink; showPublic: boolean; onChange: () => void }) {
+  const saved = l.autoSaveDir ?? '';
+  const [dir, setDir] = useState<string | null>(null); // null = not being edited
+  const current = dir ?? saved;
+
+  const saveRule = async () => {
+    try {
+      const res = await setDropLinkAutoSave(l.token, current.trim());
+      setDir(null);
+      onChange();
+      toast(res.autoSaveDir ? 'Files from this link will be saved to ' + res.autoSaveDir : 'Auto-save turned off for this link');
+    } catch (e) {
+      toast('Auto-save: ' + errText(e), undefined, 'err');
+    }
+  };
+
+  const revoke = async () => {
+    try {
+      await revokeDropLink(l.token);
+      toast('Link revoked');
+      onChange();
+    } catch (e) {
+      toast("Couldn't revoke link: " + errText(e), undefined, 'err');
+    }
+  };
+
+  const urls: [string, string][] = [['Local', l.url]];
+  if (showPublic && l.publicUrl) urls.unshift(['Public', l.publicUrl]);
+
+  return (
+    <div className="droplink">
+      <div className="dl-head">
+        <span className="dl-name">{l.name || 'Unnamed link'}</span>
+        <span className="dl-meta">
+          expires {fmtAge(l.expires)} · {l.maxUses > 0 ? `${l.uses} of ${l.maxUses} used` : `${l.uses} upload${l.uses === 1 ? '' : 's'}`}
+          {l.ratePerMin > 0 && ` · max ${l.ratePerMin}/min`}
+        </span>
+        <button className="btn mini danger" onClick={revoke}>
+          Revoke
+        </button>
       </div>
-      <div className="dropform">
+      {urls.map(([label, url]) => (
+        <div key={label} className="dl-url-row">
+          <span className="dl-url-label">{label}</span>
+          <span className="dl-url">{url}</span>
+          <button className="dl-copy" aria-label={`Copy ${label.toLowerCase()} link`} onClick={() => copyText(url)}>
+            Copy
+          </button>
+        </div>
+      ))}
+      <form
+        className="dl-url-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveRule();
+        }}
+      >
+        <label className="dl-url-label" htmlFor={'rule-' + l.token}>
+          Auto-save
+        </label>
         <input
-          className="search"
+          id={'rule-' + l.token}
+          className="dl-input"
           type="text"
-          placeholder="Their name (optional)"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
+          placeholder="Folder for files from this link (off)"
+          value={current}
+          onChange={(e) => setDir(e.target.value)}
           spellCheck={false}
           autoComplete="off"
         />
-        <select className="search" style={{ flex: '0 0 auto', width: 'auto' }} value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
-          <option value="5">5 minutes</option>
-          <option value="60">1 hour</option>
-          <option value="1440">1 day</option>
-        </select>
-        <select className="search" style={{ flex: '0 0 auto', width: 'auto' }} value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
-          <option value="0">No rate limit</option>
-          <option value="1">1/min</option>
-          <option value="3">3/min</option>
-          <option value="5">5/min</option>
-          <option value="10">10/min</option>
-        </select>
-        <label className="check">
-          <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} /> single file
-        </label>
-        <button className="btn" onClick={create}>
-          Create link
-        </button>
-      </div>
-      {(showArchived ? links : activeLinks).length > 0 && (
-        <div className="drop-links">
-          {(showArchived ? links : activeLinks).map((l) => {
-            const state = linkState(l);
-            const publicUrl = l.publicUrl;
-            const meta: string[] = [state];
-            if (state === 'active') {
-              meta.push(
-                'expires ' + fmtAge(l.expires) + ' · ' + (l.maxUses > 0 ? l.uses + '/' + l.maxUses + ' used' : 'unlimited'),
-              );
-            }
-            return (
-              <div key={l.token} className={'droplink' + (state === 'active' ? '' : ' dead')}>
-                <div className="dl-head">
-                  <span className="dl-name">{l.name || 'unnamed link'}</span>
-                  <span className="dl-meta">{meta.join(' · ')}</span>
-                  {state === 'active' && (
-                    <button className="btn mini danger" onClick={() => revoke(l.token)}>
-                      Revoke
-                    </button>
-                  )}
-                </div>
-                {state === 'active' && (
-                  <div className="dl-urls">
-                    <div className="dl-url-row">
-                      <span className="dl-url-label">Local</span>
-                      <span className="dl-url">{l.url}</span>
-                      <button className="dl-copy" onClick={() => copyText(l.url)}>
-                        Copy
-                      </button>
-                    </div>
-                    <div className="dl-url-row">
-                      <span className="dl-url-label">Auto-save</span>
-                      <input
-                        className="search"
-                        style={{ flex: '1', minWidth: 0, padding: '3px 8px' }}
-                        type="text"
-                        placeholder="/path/to/folder (empty = off)"
-                        value={ruleDirs[l.token] ?? l.autoSaveDir ?? ''}
-                        onChange={(e) => setRuleDirs((m) => ({ ...m, [l.token]: e.target.value }))}
-                        spellCheck={false}
-                        autoComplete="off"
-                      />
-                      <button className="dl-copy" onClick={() => saveRule(l.token)} disabled={l.revoked || l.expired}>
-                        Save
-                      </button>
-                    </div>
-                    {l.autoSaveDir && (
-                      <p className="sub2 muted">Files via this link auto-save to {l.autoSaveDir}</p>
-                    )}
-                    {funnel?.enabled && publicUrl && (
-                      <div className="dl-url-row">
-                        <span className="dl-url-label">Public</span>
-                        <span className="dl-url">{publicUrl}</span>
-                        <button className="dl-copy" onClick={() => copyText(publicUrl)}>
-                          Copy
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+        {current.trim() !== saved && (
+          <button className="dl-copy" type="submit">
+            Save
+          </button>
+        )}
+      </form>
+    </div>
   );
 }

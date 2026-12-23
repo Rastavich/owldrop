@@ -8,6 +8,39 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
+## [Unreleased]
+
+### Changed
+
+- **The app works on a phone screen** — file names get the full width with the
+  buttons below, and nothing runs off the side any more.
+- **Deleting a file asks first** — so do clearing the history, clearing the
+  Sync board and replacing the agent token.
+- **Clearer screens** — Settings is regrouped, with addresses you can copy
+  and a hidden agent token. The inbox shows its tools only when there are
+  files. Lists say when they are loading, failed to load (with Retry) or have
+  no matches.
+- **Drop links explain who can open them**, and list the public address first.
+- **Keyboard and screen readers** — dialogs close with Escape and hold the
+  focus, the focused control is visible, and controls are labelled.
+
+### Fixed
+
+- **Ctrl+D and Ctrl+S no longer act on the selected file** — bookmarking the
+  page permanently deleted it.
+- **Files from drop links save and delete everywhere** — keyboard shortcuts,
+  *Save to…* and *Save all* failed on them.
+- **Dropping a folder on a drop link page works** — it ended in "network
+  error". The page also shows the expiry in the visitor's time zone, and no
+  longer names the sender as the recipient.
+- **A cleared device selection stays cleared** on the Send tab, instead of
+  coming back with the next refresh.
+- **Failed sends stay listed** until you dismiss them, and a send reports once
+  instead of twice.
+- **Links to other sites open** from the desktop app, and on the device you are
+  using when Owldrop is open in a browser.
+- **Copy on the Sync board** works over plain http://.
+
 ## [0.12.1]
 
 ### Changed

@@ -2,13 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { clearHistory as clearHistoryApi, getHistory } from '../api';
 import { openPathWithWarning } from '../components/ConfirmModal';
-import { toast } from '../store';
-import { chipClass, chipLabel, fmtAge, fmtSize, receiveHint } from '../utils';
+import QueryStatus from '../components/QueryStatus';
+import { confirmDialog, toast } from '../store';
+import { chipClass, chipLabel, dirName, errText, fmtAge, fmtSize, isMobileOS } from '../utils';
 import type { HistoryEvent } from '../types';
 
 type HistoryFilter = 'all' | 'received' | 'sent';
 
 const EMPTY_STATS = { received: 0, receivedBytes: 0, sent: 0, sentBytes: 0, failed: 0 };
+const NO_EVENTS: HistoryEvent[] = [];
 
 interface Session {
   id: string;
@@ -35,12 +37,12 @@ function historySessions(events: HistoryEvent[]): Session[] {
 
 export default function History() {
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ['history'], queryFn: getHistory });
-  const events = data?.events ?? [];
+  const historyQuery = useQuery({ queryKey: ['history'], queryFn: getHistory });
+  const data = historyQuery.data;
+  const events = data?.events ?? NO_EVENTS;
   const stats = data?.stats;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
-  const [armed, setArmed] = useState(false);
   const [page, setPage] = useState(1);
 
   // Any filter/search change restarts from page 1.
@@ -63,21 +65,16 @@ export default function History() {
   const safePage = Math.min(page, pageCount);
   const pageItems = visible.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  const clear = async () => {
-    if (!armed) {
-      setArmed(true);
-      window.setTimeout(() => setArmed(false), 3000);
-      return;
-    }
-    setArmed(false);
-    try {
-      await clearHistoryApi();
-      qc.setQueryData(['history'], { events: [], stats: EMPTY_STATS });
-      toast('History cleared');
-    } catch (e) {
-      toast("Couldn't clear history: " + (e instanceof Error ? e.message : e), undefined, 'err');
-    }
-  };
+  const clear = () =>
+    confirmDialog('Clear history?', 'This removes the log of past transfers. The files themselves are not touched.', 'Clear history', async () => {
+      try {
+        await clearHistoryApi();
+        qc.setQueryData(['history'], { events: [], stats: EMPTY_STATS });
+        toast('History cleared');
+      } catch (e) {
+        toast("Couldn't clear history: " + errText(e), undefined, 'err');
+      }
+    });
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' });
@@ -94,43 +91,48 @@ export default function History() {
 
   return (
     <section className="pane">
-      <div className="toolbar">
-        <input
-          className="search"
-          type="text"
-          placeholder="Search history…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <span className="stats">
-          {events.length
-            ? `${stats?.received ?? 0} received · ${fmtSize(stats?.receivedBytes ?? 0)} · ${stats?.sent ?? 0} sent`
-            : ''}
-        </span>
-        <button className="btn ghost" onClick={exportJson}>
-          Export
-        </button>
-        <button className="btn ghost danger-text" onClick={clear}>
-          {armed ? 'Really clear?' : 'Clear'}
-        </button>
-      </div>
-      <div className="chips">
-        {(
-          [
-            ['all', 'All'],
-            ['received', 'Received'],
-            ['sent', 'Sent'],
-          ] as [HistoryFilter, string][]
-        ).map(([f, label]) => (
-          <button key={f} className={'chip-btn' + (filter === f ? ' active' : '')} onClick={() => setFilter(f)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {events.length > 0 && (
+        <>
+          <div className="toolbar">
+            <input
+              className="search"
+              type="search"
+              aria-label="Search history"
+              placeholder="Search by name or folder…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <span className="stats">
+              {stats?.received ?? 0} received ({fmtSize(stats?.receivedBytes ?? 0)}) · {stats?.sent ?? 0} sent ({fmtSize(stats?.sentBytes ?? 0)})
+            </span>
+            <button className="btn ghost" onClick={exportJson}>
+              Export
+            </button>
+            <button className="btn ghost" onClick={clear}>
+              Clear…
+            </button>
+          </div>
+          <div className="chips" role="group" aria-label="Direction">
+            {(
+              [
+                ['all', 'All'],
+                ['received', 'Received'],
+                ['sent', 'Sent'],
+              ] as [HistoryFilter, string][]
+            ).map(([f, label]) => (
+              <button key={f} className={'chip-btn' + (filter === f ? ' active' : '')} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
-      {events.length === 0 ? (
+      {!data ? (
+        <QueryStatus query={historyQuery} what="the history" />
+      ) : events.length === 0 ? (
         <div className="empty">
           <svg viewBox="0 0 48 48" fill="none">
             <circle cx="24" cy="24" r="16" stroke="#8a93a8" strokeWidth="2.5" />
@@ -141,6 +143,20 @@ export default function History() {
         </div>
       ) : (
         <div className="list">
+          {visible.length === 0 && (
+            <div className="empty small">
+              <p className="t">Nothing matches</p>
+              <button
+                className="btn ghost mini"
+                onClick={() => {
+                  setSearch('');
+                  setFilter('all');
+                }}
+              >
+                Clear search
+              </button>
+            </div>
+          )}
           {pageItems.map((s) => (
             <HistoryRow key={s.id} session={s} />
           ))}
@@ -170,7 +186,7 @@ function HistoryRow({ session }: { session: Session }) {
   const failed = session.events.find((e) => e.kind === 'send_failed') ?? null;
   const savedPath = saved?.path;
   const isSend = !!sent || !!failed;
-  const mobile = sent ? sent.peerOS === 'android' || sent.peerOS === 'ios' : false;
+  const mobile = isMobileOS(sent?.peerOS);
   const status = failed ? 'failed' : sent ? (mobile ? 'delivered' : 'sent') : saved ? 'saved' : deleted ? 'deleted' : 'waiting';
   const sub: React.ReactNode[] = [];
   sub.push(
@@ -180,15 +196,18 @@ function HistoryRow({ session }: { session: Session }) {
   );
   if (isSend) {
     sub.push(' to ' + (failed ? failed.peer : sent ? sent.peer : ''));
-    const hint = sent ? receiveHint(sent.peerOS) : null;
-    if (hint) sub.push(' · ' + hint);
   } else if (session.events.some((e) => e.source === 'link')) {
     sub.push(' via drop link');
   } else if (session.events.some((e) => e.source === 'tailcat')) {
     sub.push(' via tailcat');
   }
   if (session.size > 0) sub.push(' · ' + fmtSize(session.size));
-  sub.push(' · ' + fmtAge(session.arrived));
+  sub.push(
+    ' · ',
+    <span key="at" title={new Date(session.arrived).toLocaleString()}>
+      {fmtAge(session.arrived)}
+    </span>,
+  );
 
   return (
     <div className="row">
@@ -203,8 +222,8 @@ function HistoryRow({ session }: { session: Session }) {
           <button className="btn mini" onClick={() => openPathWithWarning(savedPath)}>
             Open
           </button>
-          <button className="btn mini" onClick={() => openPathWithWarning(savedPath.slice(0, Math.max(savedPath.lastIndexOf('/'), savedPath.lastIndexOf('\\'))))}>
-            Reveal
+          <button className="btn mini" onClick={() => openPathWithWarning(dirName(savedPath))}>
+            Show in folder
           </button>
         </div>
       )}

@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { createTailcatShare, getTailcat, openExternal, stopTailcatShare, tailcatLink } from '../api';
+import { createTailcatShare, getTailcat, stopTailcatShare, tailcatLink } from '../api';
 import { toast } from '../store';
 import { copyText, fmtSize } from '../utils';
 import type { TailcatShare } from '../types';
+import ExternalLink from './ExternalLink';
 
 const INSTALL_URL = 'https://github.com/tailscale/tailcat#install';
 
@@ -55,11 +56,6 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
     qc.invalidateQueries({ queryKey: ['tailcat'] });
   };
 
-  const install = () =>
-    openExternal(INSTALL_URL).catch(() => {
-      copyText(INSTALL_URL);
-    });
-
   return (
     <div className="tc-panel">
       <div className="tc-head">
@@ -67,16 +63,14 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
           <p className="t">Send to anyone</p>
           <p className="sub">
             For people who aren't on your tailnet. Uses{' '}
-            <button className="linkbtn" onClick={install}>
-              tailcat
-            </button>{' '}
+            <ExternalLink href={INSTALL_URL}>tailcat</ExternalLink>{' '}
             (Tailscale's encrypted peer-to-peer tunnel, no account needed). Send the recipient the link: it opens in
             their Owldrop, or shows them the one tailcat command to run.
           </p>
         </div>
         {data.installed && (
           <div className="tc-actions">
-            <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} title="The share stops after this">
+            <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label="Stop sharing after" title="The share stops after this">
               {TAILCAT_TTLS.map((t) => (
                 <option key={t.minutes} value={t.minutes}>
                   {t.label}
@@ -104,9 +98,7 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
       {!data.installed && (
         <p className="sub">
           tailcat isn't installed on this machine.{' '}
-          <button className="linkbtn" onClick={install}>
-            Install it
-          </button>
+          <ExternalLink href={INSTALL_URL}>Install it</ExternalLink>
           , then come back. No restart needed.
         </p>
       )}

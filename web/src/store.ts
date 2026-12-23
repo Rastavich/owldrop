@@ -43,22 +43,26 @@ export interface Toast {
   actions?: ToastAction[];
 }
 
+const MAX_TOASTS = 4;
+
 let toastId = 0;
 export const toastsStore = createStore<Toast[]>([]);
 
 export function toast(msg: string, actions?: ToastAction | ToastAction[], kind: 'ok' | 'err' = 'ok') {
   const id = ++toastId;
   const list = actions ? (Array.isArray(actions) ? actions : [actions]) : undefined;
-  toastsStore.set((s) => [...s, { id, msg, kind, actions: list }]);
-  window.setTimeout(() => toastsStore.set((s) => s.map((t) => (t.id === id ? { ...t, out: true } : t))), 4500);
-  window.setTimeout(() => toastsStore.set((s) => s.filter((t) => t.id !== id)), 5000);
+  toastsStore.set((s) => [...s, { id, msg, kind, actions: list }].slice(-MAX_TOASTS));
+  // Errors and longer messages stay up long enough to read.
+  const ms = Math.max(kind === 'err' ? 8000 : 4500, msg.length * 60);
+  window.setTimeout(() => toastsStore.set((s) => s.map((t) => (t.id === id ? { ...t, out: true } : t))), ms);
+  window.setTimeout(() => dismissToast(id), ms + 500);
 }
 
 export function dismissToast(id: number) {
   toastsStore.set((s) => s.filter((t) => t.id !== id));
 }
 
-// --- risky-open confirmation ----------------------------------------------
+// --- confirmation dialog ---------------------------------------------------
 
 export const confirmStore = createStore<{
   open: boolean;
@@ -66,7 +70,7 @@ export const confirmStore = createStore<{
   text: string;
   yesLabel: string;
   onYes: (() => void) | null;
-}>({ open: false, title: 'Confirm', text: '', yesLabel: 'Open anyway', onYes: null });
+}>({ open: false, title: '', text: '', yesLabel: '', onYes: null });
 
 export function confirmDialog(title: string, text: string, yesLabel: string, onYes: () => void) {
   confirmStore.set({ open: true, title, text, yesLabel, onYes });
@@ -78,21 +82,15 @@ export function closeConfirm() {
 
 // --- folder picker --------------------------------------------------------
 
-export type PickerMode = 'file' | 'default' | 'batch';
+// files = what to save into the chosen folder; null picks the default folder.
+export const pickerStore = createStore<{ open: boolean; files: WaitingFile[] | null }>({ open: false, files: null });
 
-export const pickerStore = createStore<{
-  open: boolean;
-  file: WaitingFile | null;
-  mode: PickerMode;
-  path: string;
-}>({ open: false, file: null, mode: 'file', path: '' });
-
-export function openDirPicker(file: WaitingFile | null, mode: PickerMode) {
-  pickerStore.set({ open: true, file, mode, path: '' });
+export function openDirPicker(files: WaitingFile[] | null) {
+  pickerStore.set({ open: true, files });
 }
 
 export function closeDirPicker() {
-  pickerStore.set({ open: false, file: null, mode: 'file', path: '' });
+  pickerStore.set({ open: false, files: null });
 }
 
 // --- in-flight transfers (save/send progress) ------------------------------

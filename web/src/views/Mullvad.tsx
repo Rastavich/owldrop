@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { connectMullvad, disconnectMullvad, getMullvad, setMullvadLan } from '../api';
+import QueryStatus from '../components/QueryStatus';
 import { toast } from '../store';
 import type { MullvadNode } from '../types';
 
@@ -19,10 +20,10 @@ function serverChipLabel(n: MullvadNode, servers: MullvadNode[]): string {
   return n.host.startsWith(prefix) ? n.host.slice(prefix.length) : n.host || n.city;
 }
 
-
 export default function Mullvad() {
   const queryClient = useQueryClient();
-  const { data: mv } = useQuery({ queryKey: ['mullvad'], queryFn: getMullvad, refetchInterval: 10000 });
+  const mvQuery = useQuery({ queryKey: ['mullvad'], queryFn: getMullvad, refetchInterval: 10000 });
+  const mv = mvQuery.data;
   const [query, setQuery] = useState('');
 
   const invalidate = () => {
@@ -57,30 +58,20 @@ export default function Mullvad() {
       }));
   }, [mv, query]);
 
-  if (mv && !mv.reachable) {
-    return (
-      <div className="pane">
-        <div className="toolbar">
-          <h2>Mullvad</h2>
-        </div>
-        <p className="muted">{mv.hint || 'tailscaled isn’t running.'}</p>
-      </div>
-    );
-  }
+  const shown = grouped.reduce((n, g) => n + g.cities.reduce((m, [, servers]) => m + servers.length, 0), 0);
 
   return (
-    <div className="pane">
-      <div className="toolbar">
+    <section className="pane">
+      <div className="page-head">
         <h2>Mullvad</h2>
-        <span className="sub2 muted">
-          Route all internet traffic through a Mullvad VPN server — same WireGuard exit nodes the
-          Tailscale app offers
-        </span>
+        <p className="muted">Send this machine's internet traffic through a Mullvad VPN server.</p>
       </div>
 
-      {mv && (
+      {!mv && <QueryStatus query={mvQuery} what="Mullvad servers" />}
+      {mv && !mv.reachable && <p className="muted">{mv.hint || 'tailscaled isn’t running.'}</p>}
+      {mv?.reachable && (
         <>
-          <div className="row mullvad-status">
+          <div className="card mullvad-status">
             <span className={'pill ' + (mv.connected ? (mv.exitOnline ? 'ok' : 'err') : '')}>
               <span className="dot" />
               {mv.connected
@@ -91,41 +82,47 @@ export default function Mullvad() {
             </span>
             {mv.connected && (
               <button className="btn ghost mini" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
-                Disconnect
+                {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
               </button>
             )}
             <label className="check" title="Keep access to printers, file shares and other local devices while connected">
-              <input type="checkbox" checked={mv.allowLan} onChange={(e) => setLan.mutate(e.target.checked)} />
-              Allow LAN access
+              <input type="checkbox" checked={mv.allowLan} disabled={setLan.isPending} onChange={(e) => setLan.mutate(e.target.checked)} />
+              Keep local network access while connected
             </label>
           </div>
 
-          <div className="toolbar">
-            <input
-              className="search"
-              placeholder="Filter by country, city or server…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              disabled={mv.nodes.length === 0}
-            />
-            <span className="meta muted">
-              {mv.nodes.length} server{mv.nodes.length === 1 ? '' : 's'} in {grouped.length} countr
-              {grouped.length === 1 ? 'y' : 'ies'}
-            </span>
-          </div>
+          {mv.nodes.length === 0 ? (
+            <div className="empty small">
+              <p className="t">No Mullvad servers available</p>
+              <p className="s">They appear here once the Mullvad add-on is enabled for your tailnet in the Tailscale admin console.</p>
+            </div>
+          ) : (
+            <div className="toolbar">
+              <input
+                className="search"
+                type="search"
+                aria-label="Filter servers"
+                placeholder="Filter by country, city or server…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <span className="stats">
+                {shown} server{shown === 1 ? '' : 's'} in {grouped.length} countr{grouped.length === 1 ? 'y' : 'ies'}
+              </span>
+            </div>
+          )}
 
           <div className="list">
-            {mv.nodes.length === 0 && (
-              <p className="muted">
-                No Mullvad exit nodes available. Mullvad servers appear here once the Mullvad add-on is enabled for
-                your tailnet in the Tailscale admin console.
-              </p>
+            {mv.nodes.length > 0 && shown === 0 && (
+              <div className="empty small">
+                <p className="t">No servers match “{query.trim()}”</p>
+              </div>
             )}
             {grouped.map(({ country, code, cities }) => (
               <div key={country} className="mullvad-country">
-                <div className="sub2 muted mullvad-country-name">
-                  {country} <span className="meta">({code})</span>
-                </div>
+                <h3 className="mullvad-country-name">
+                  {country} ({code})
+                </h3>
                 {cities.map(([city, servers]) => (
                   <div key={city} className="row mullvad-city">
                     <span className="mullvad-city-name">{city}</span>
@@ -134,6 +131,7 @@ export default function Mullvad() {
                         <button
                           key={n.id}
                           className={'chip-btn' + (n.current ? ' active' : '')}
+                          aria-pressed={n.current}
                           disabled={n.current || connect.isPending || (!n.online && !n.current)}
                           title={
                             (n.current ? 'Currently connected — ' : 'Connect via ') +
@@ -143,6 +141,7 @@ export default function Mullvad() {
                           onClick={() => connect.mutate(n.id)}
                         >
                           {serverChipLabel(n, servers)}
+                          {connect.isPending && connect.variables === n.id ? ' — connecting…' : ''}
                           {!n.online && !n.current ? ' (offline)' : ''}
                         </button>
                       ))}
@@ -154,6 +153,6 @@ export default function Mullvad() {
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 }

@@ -12,6 +12,19 @@ export function receiveHint(os: string | undefined): string | null {
   return 'it waits in their Taildrop inbox until they save it';
 }
 
+export function isMobileOS(os: string | undefined): boolean {
+  return os === 'android' || os === 'ios';
+}
+
+export function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Folder part of a path, for either separator style. */
+export function dirName(p: string): string {
+  return p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))) || '/';
+}
+
 export function fmtSize(n: number): string {
   if (n < 0) return '?';
   if (n < 1024) return n + ' B';
@@ -75,7 +88,7 @@ export function fileType(name: string): FileType {
   const cls = chipClass(name);
   if (cls === 'c-img') return 'img';
   if (cls === 'c-vid') return 'vid';
-  if (cls === 'c-aud' || cls === 'c-arc' || cls === 'c-doc' || cls === 'c-code') return 'doc';
+  if (cls === 'c-doc' || cls === 'c-code') return 'doc';
   return 'other';
 }
 
@@ -137,7 +150,7 @@ export function riskyPath(p: string): boolean {
   // Normalize the basename the way the OS will open it: Windows strips
   // trailing dots and spaces ("evil.exe." → "evil.exe"), so do the same
   // before extracting the extension.
-  let base = p.slice(p.lastIndexOf('/') + 1);
+  let base = p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
   base = base.replace(/[.\s]+$/, '');
   const i = base.lastIndexOf('.');
   if (i <= 0 || i === base.length - 1) return false;
@@ -146,11 +159,6 @@ export function riskyPath(p: string): boolean {
 
 export function pct(w: number, s: number): number {
   return s > 0 ? Math.min(100, Math.round((w * 100) / s)) : 0;
-}
-
-/** URL a recipient can actually open: Funnel public URL when present. */
-export function shareableDropUrl(local: string, publicUrl?: string): string {
-  return publicUrl || local;
 }
 
 /** Taildrop blocked because the peer is tagged / owned by no user. */

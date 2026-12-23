@@ -1,6 +1,6 @@
-import { Link, Outlet } from '@tanstack/react-router';
+import { Link, Outlet, useLocation } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { dismissTailcatIncoming, getDropLinks, getInbox, getTailcat } from './api';
 import { connectEvents } from './events';
 import DaemonPill from './components/DaemonPill';
@@ -35,13 +35,29 @@ export default function App() {
   useEffect(() => {
     document.title = inbox.length ? `(${inbox.length}) Owldrop` : 'Owldrop';
   }, [inbox.length]);
+  // A file dropped outside a drop zone would make the browser navigate to it.
+  useEffect(() => {
+    const block = (e: DragEvent) => e.preventDefault();
+    window.addEventListener('dragover', block);
+    window.addEventListener('drop', block);
+    return () => {
+      window.removeEventListener('dragover', block);
+      window.removeEventListener('drop', block);
+    };
+  }, []);
+  // On narrow screens the tab bar scrolls: keep the current tab in view.
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    nav.current?.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [pathname, inbox.length, activeLinks]); // badges change the tab widths
 
   return (
     <>
       <header>
         <div className="brand">
           {/* The owl-eyes mark (same family as the tray/window/app icon). */}
-          <svg className="logo" viewBox="0 0 512 512">
+          <svg className="logo" viewBox="0 0 512 512" aria-hidden="true">
             <defs>
               <linearGradient id="owlbg" x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0" stopColor="#6d7bff" />
@@ -69,7 +85,7 @@ export default function App() {
         <DaemonPill />
       </header>
 
-      <nav className="tabs">
+      <nav className="tabs" ref={nav} aria-label="Main">
         <Link to="/" className={TAB_CLASS} activeProps={{ className: TAB_CLASS + ' active' }} activeOptions={{ exact: true }}>
           Inbox {inbox.length > 0 && <span className="badge">{inbox.length}</span>}
         </Link>
@@ -100,7 +116,10 @@ export default function App() {
         <Outlet />
       </main>
 
-      <footer>Talks directly to your local tailscaled daemon — nothing leaves this machine except the files you send.</footer>
+      <footer>
+        Talks directly to your local tailscaled daemon. Only what you send or share leaves this machine, plus anonymous usage
+        stats you can <Link to="/settings">turn off</Link>.
+      </footer>
 
       <Toasts />
       <UpdatePopup />

@@ -10,14 +10,18 @@ import {
   shareTailcatPending,
 } from '../api';
 import TailcatPanel, { shareLink } from '../components/TailcatPanel';
+import QueryStatus from '../components/QueryStatus';
 import { sendFileToDevices } from '../transfers';
-import { toast, transfersStore, useStore } from '../store';
-import { chipClass, chipLabel, copyText, fmtSize, isTaggedTaildropBlock, pct, receiveHint, stamp } from '../utils';
-import type { Device } from '../types';
+import { removeSending, toast, transfersStore, useStore } from '../store';
+import { chipClass, chipLabel, copyText, errText, fmtSize, isMobileOS, isTaggedTaildropBlock, pct, receiveHint, stamp } from '../utils';
+import type { Device, SendTarget } from '../types';
+
+const NO_DEVICES: Device[] = [];
 
 export default function Send() {
   const qc = useQueryClient();
-  const { data: devices = [] } = useQuery({ queryKey: ['devices'], queryFn: getDevices });
+  const devicesQuery = useQuery({ queryKey: ['devices'], queryFn: getDevices });
+  const devices = devicesQuery.data ?? NO_DEVICES;
   const { data: pending = [] } = useQuery({ queryKey: ['share'], queryFn: getSharePending });
   const { sending } = useStore(transfersStore, (s) => s);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -29,14 +33,16 @@ export default function Send() {
   const fileRef = useRef<HTMLInputElement>(null);
   const tagged = devices.filter((d) => isTaggedTaildropBlock(d.taildrop));
 
-  // Default to the first usable device so "send" works out of the box.
+  // Default to the first usable device so "send" works out of the box — once:
+  // a cleared selection must not come back when the list refreshes.
+  const defaulted = useRef(false);
   useEffect(() => {
-    setSelected((prev) => {
-      if (prev.size > 0) return prev;
-      const first =
-        devices.find((d) => d.taildrop === 'available' && d.online) ?? devices.find((d) => d.taildrop === 'available');
-      return first ? new Set([first.id]) : prev;
-    });
+    if (defaulted.current) return;
+    const first =
+      devices.find((d) => d.taildrop === 'available' && d.online) ?? devices.find((d) => d.taildrop === 'available');
+    if (!first) return;
+    defaulted.current = true;
+    setSelected(new Set([first.id]));
   }, [devices]);
 
   // Refresh devices while this tab is open (the route unmounts it elsewhere).
@@ -46,22 +52,29 @@ export default function Send() {
   }, [qc]);
 
   const byId = new Map(devices.map((d) => [d.id, d]));
-  const targets = [...selected]
+  const targets: SendTarget[] = [...selected]
     .map((id) => byId.get(id))
     .filter((d): d is Device => !!d && d.taildrop === 'available')
-    .map((d) => ({ id: d.id, name: d.name }));
+    .map((d) => ({ id: d.id, name: d.name, os: d.os }));
   const pickerLabel = targets.length
-    ? 'Send to: ' + targets.map((t) => t.name).join(', ') + (targets.length > 1 ? ` (${targets.length})` : '')
-    : 'Select devices…';
+    ? targets.map((t) => t.name).join(', ') + (targets.length > 1 ? ` (${targets.length})` : '')
+    : 'Choose devices…';
 
-  // Close the popover on outside clicks.
+  // Close the popover on outside clicks and Escape.
   useEffect(() => {
     if (!popoverOpen) return;
     const onDoc = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.picker-wrap')) setPopoverOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopoverOpen(false);
+    };
     document.addEventListener('click', onDoc);
-    return () => document.removeEventListener('click', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [popoverOpen]);
 
   const handleFiles = (list: FileList | File[]) => {
@@ -114,7 +127,8 @@ export default function Send() {
       }
       toast('Clipboard is empty', undefined, 'err');
     } catch (e) {
-      toast("Couldn't read the clipboard: " + (e instanceof Error ? e.message : e), undefined, 'err');
+      // Browsers only expose clipboard reading on https:// and localhost.
+      toast(navigator.clipboard ? "Couldn't read the clipboard: " + errText(e) : 'This browser blocks the paste button here — press Ctrl+V instead', undefined, 'err');
     }
   };
 
@@ -154,11 +168,9 @@ export default function Send() {
 
   const copyBoxDropLink = async () => {
     try {
-      const res = await createDropLink('This box', 60, 0, 4);
-      await copyText(res.shareUrl || res.publicUrl || res.url, true);
-      toast(
-        'Drop link to this machine copied. Tailscale will not Taildrop to tagged devices — install Owldrop on the NAS and share a link from there to land files on that box.',
-      );
+      const res = await createDropLink('', 60, 0, 4);
+      const copied = await copyText(res.shareUrl, true);
+      toast(copied ? 'Drop link copied — files sent through it land in this inbox' : 'Drop link created — copy it from the Drop links tab');
     } catch (e) {
       toast("Couldn't create link: " + (e instanceof Error ? e.message : e), undefined, 'err');
     }
@@ -177,13 +189,20 @@ export default function Send() {
     <section className="pane">
       <div className="toolbar">
         <div className="dir-field picker-wrap">
-          <span>Send to</span>
-          <button className="picker-btn" onClick={() => setPopoverOpen((v) => !v)}>
-            {pickerLabel}
+          <span id="send-to">Send to</span>
+          <button
+            className="picker-btn"
+            aria-labelledby="send-to send-to-value"
+            aria-expanded={popoverOpen}
+            disabled={!devicesQuery.data}
+            onClick={() => setPopoverOpen((v) => !v)}
+          >
+            <span id="send-to-value">{pickerLabel}</span>
           </button>
           {popoverOpen && (
             <div className="popover">
               <div className="popover-list">
+                {devices.length === 0 && <p className="dir-note">No other devices on your tailnet yet.</p>}
                 {devices.map((d) => {
                   const usable = d.taildrop === 'available';
                   const taggedPeer = isTaggedTaildropBlock(d.taildrop);
@@ -199,18 +218,26 @@ export default function Send() {
                         onChange={(e) => toggleDevice(d.id, e.target.checked)}
                       />
                       <span className="pv-name">
-                        {d.name + (d.os ? ' (' + d.os + ')' : '') + (!d.online ? ' · offline' : usable ? '' : taggedPeer ? '' : ' · ' + d.taildrop)}
+                        {d.name}
+                        <span className="muted">
+                          {d.os ? ' · ' + d.os : ''}
+                          {!d.online ? ' · offline' : usable || taggedPeer ? '' : ' · ' + d.taildrop}
+                        </span>
                         {taggedPeer && (
                           <span className="tagged-hint">
-                            Tailscale will not Taildrop to tagged devices. Install Owldrop on that box and share a drop
-                            link from there — a link from here lands on this machine, not the NAS.
+                            Tagged or owned by someone else, so Tailscale won't Taildrop to it. To send it files, run
+                            Owldrop on it and use a drop link created there.
                           </span>
                         )}
                       </span>
-                      {d.online && d.curAddr && <span className="badge transport" title="Direct connection">⚡</span>}
-                      {d.online && !d.curAddr && d.relay && (
-                        <span className="badge transport relay" title={'Relayed via ' + d.relay}>
-                          {d.relay}
+                      {usable && d.online && d.curAddr && (
+                        <span className="badge transport" title="Direct connection: full speed">
+                          direct
+                        </span>
+                      )}
+                      {usable && d.online && !d.curAddr && d.relay && (
+                        <span className="badge transport relay" title={`Relayed through Tailscale's ${d.relay} server: may be slower`}>
+                          relay {d.relay}
                         </span>
                       )}
                     </label>
@@ -230,19 +257,18 @@ export default function Send() {
                   Clear
                 </button>
                 <span className="spacer" />
-                {tagged.length > 0 && (
-                  <button className="btn ghost mini" onClick={copyBoxDropLink}>
-                    Copy drop link to this machine
-                  </button>
-                )}
+                <button className="btn mini primary" onClick={() => setPopoverOpen(false)}>
+                  Done
+                </button>
               </div>
             </div>
           )}
         </div>
-        <button className="btn ghost" onClick={() => qc.invalidateQueries({ queryKey: ['devices'] })}>
-          Refresh
+        <button className="btn ghost" disabled={devicesQuery.isFetching} onClick={() => devicesQuery.refetch()}>
+          {devicesQuery.isFetching ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
+      {!devicesQuery.data && <QueryStatus query={devicesQuery} what="your devices" />}
 
       {pending.length > 0 && (
         <div className="share-banner">
@@ -273,13 +299,14 @@ export default function Send() {
         </div>
       )}
 
-      {tagged.length > 0 && !popoverOpen && (
-        <p className="s" style={{ margin: '0 0 12px', color: 'var(--muted)', fontSize: 13 }}>
-          {tagged.length === 1 ? tagged[0].name + ' is tagged' : tagged.length + ' tagged devices'} — Tailscale will not
-          Taildrop there.{' '}
+      {tagged.length > 0 && (
+        <p className="note">
+          Tailscale can't send to {tagged.length === 1 ? tagged[0].name : tagged.length + ' of your devices'} directly. To get
+          files from there,{' '}
           <button className="linkbtn" onClick={copyBoxDropLink}>
-            Copy a drop link to this machine
+            copy a drop link to this machine
           </button>
+          .
         </p>
       )}
 
@@ -289,14 +316,17 @@ export default function Send() {
           e.preventDefault();
           setDragOver(true);
         }}
-        onDragLeave={() => setDragOver(false)}
+        onDragLeave={(e) => {
+          // Moving over a child element fires this too.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
           if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
         }}
       >
-        <svg viewBox="0 0 48 48" fill="none">
+        <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
           <path
             d="M14 36a9.5 9.5 0 1 1 1.4-18.9A12 12 0 0 1 39 19a9 9 0 0 1-2 17H14z"
             stroke="#8a93a8"
@@ -305,34 +335,32 @@ export default function Send() {
           />
           <path d="M24 30.5v-11m0 0-4.2 4.2M24 19.5l4.2 4.2" stroke="#8a93a8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-        <p className="t">Drag &amp; drop files here</p>
+        <p className="t">Drop files here to send them</p>
+        <div className="drop-actions">
+          <button className="btn" onClick={() => fileRef.current?.click()}>
+            Choose files…
+          </button>
+          <button className="btn ghost" onClick={pasteButton} title="Send an image or text from the clipboard (Ctrl+V)">
+            Paste clipboard
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files?.length) handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
         <p className="sub">
-          or{' '}
-          <label className="link">
-            browse
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              hidden
-              onChange={(e) => {
-                if (e.target.files?.length) handleFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-          </label>{' '}
-          · or{' '}
-          <button className="linkbtn" onClick={pasteButton}>
-            paste
-          </button>{' '}
-          an image or text from the clipboard (Ctrl+V)
+          {targets.length ? `They go to ${targets.map((t) => t.name).join(', ')} right away.` : 'Choose a device above first.'}
         </p>
       </div>
 
-      <TailcatPanel ttl={tailcatTtl} setTtl={setTailcatTtl} />
-
       {sending.size > 0 && (
-        <div className="list">
+        <div className="list sends">
           {[...sending.entries()].map(([id, st]) => {
             const dev = st.peerName || byId.get(st.peer)?.name || 'device';
             return (
@@ -342,16 +370,16 @@ export default function Send() {
                   <div className="name">{st.name}</div>
                   {st.err ? (
                     <div className="sub" style={{ color: 'var(--red)' }}>
-                      {st.err}
+                      Not sent to {dev}: {st.err}
                     </div>
                   ) : (
                     st.done && (
                       <>
                         <div className="sub" style={{ color: 'var(--green)' }}>
-                          ✓ {byId.get(st.peer)?.os === 'android' || byId.get(st.peer)?.os === 'ios' ? 'Delivered' : 'Sent'} to {dev}
+                          ✓ {isMobileOS(byId.get(st.peer)?.os) ? 'Delivered' : 'Sent'} to {dev}
                         </div>
                         {receiveHint(byId.get(st.peer)?.os) && (
-                          <div className="sub2">{receiveHint(byId.get(st.peer)?.os)}</div>
+                          <div className="sub">{receiveHint(byId.get(st.peer)?.os)}</div>
                         )}
                       </>
                     )
@@ -369,22 +397,31 @@ export default function Send() {
                     </div>
                   </div>
                 )}
+                {st.err && (
+                  <div className="actions">
+                    <button className="btn mini" onClick={() => removeSending(id)}>
+                      Dismiss
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
+
+      <TailcatPanel ttl={tailcatTtl} setTtl={setTailcatTtl} />
     </section>
   );
 }
 
-function sendPastedImage(file: File, targets: { id: string; name: string }[]) {
+function sendPastedImage(file: File, targets: SendTarget[]) {
   const ext = file.type === 'image/jpeg' ? '.jpg' : file.type === 'image/gif' ? '.gif' : file.type === 'image/webp' ? '.webp' : '.png';
   const name = 'clipboard-' + stamp() + ext;
   sendFileToDevices(new File([file], name, { type: file.type }), targets);
 }
 
-function sendPastedText(text: string, targets: { id: string; name: string }[]) {
+function sendPastedText(text: string, targets: SendTarget[]) {
   const name = 'clipboard-' + stamp() + '.txt';
   sendFileToDevices(new File([text], name, { type: 'text/plain' }), targets);
 }

@@ -38,10 +38,12 @@ export default function EmptyInbox() {
   const mintLink = async () => {
     setBusy(true);
     try {
-      const res = await createDropLink('Inbox', 60, 0, 4);
-      const url = res.shareUrl || res.publicUrl || res.url;
-      await copyText(url, true);
-      toast(res.publicUrl ? 'Public drop link copied' : 'Drop link copied (tailnet only — enable Public access for anyone on the internet)');
+      const res = await createDropLink('', 60, 0, 4);
+      if (await copyText(res.shareUrl, true)) {
+        toast(res.publicUrl ? 'Public drop link copied' : 'Drop link copied — it only works on your own network until public access is on');
+      } else {
+        toast('Drop link created — copy it from the Drop links tab');
+      }
       qc.invalidateQueries({ queryKey: ['droplinks'] });
     } catch (e) {
       toast("Couldn't create link: " + (e instanceof Error ? e.message : e), undefined, 'err');
@@ -53,19 +55,17 @@ export default function EmptyInbox() {
 
   return (
     <div className="empty empty-onboard">
-      <p className="t">This is the drop box</p>
-      <p className="s">
-        Files sent over Taildrop, a drop link, or from your phone land here. Complete one transfer so you know the loop works.
-      </p>
+      <p className="t">Your inbox is empty</p>
+      <p className="s">Files sent to this machine with Taildrop or a drop link wait here until you save them.</p>
       <div className="onboard-actions">
         <button className="btn" disabled={busy} onClick={dropTest}>
-          Drop a test file into this inbox
+          Try it with a test file
         </button>
         <button className="btn ghost" disabled={busy} onClick={mintLink}>
           Copy a drop link
         </button>
         <Link to="/sync" className="btn ghost">
-          Paste a URL on Sync
+          Post something on Sync
         </Link>
       </div>
       {phoneUrl ? (

@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { dropTailcatReceive, getConfig, getTailcat, inspectTailcat, openExternal, receiveTailcat } from '../api';
+import { dropTailcatReceive, getConfig, getTailcat, inspectTailcat, receiveTailcat } from '../api';
 import { closeTailcatReceive, tailcatReceiveStore, toast, useStore } from '../store';
-import { copyText, fmtSize, pct } from '../utils';
+import { fmtSize, pct } from '../utils';
 import type { TailcatInspect, TailcatReceive } from '../types';
 import { openPathWithWarning } from './ConfirmModal';
+import ExternalLink from './ExternalLink';
+import Modal from './Modal';
 
 const INSTALL_URL = 'https://github.com/tailscale/tailcat#install';
 const PREVIEW_ROWS = 8;
@@ -69,77 +71,12 @@ export function TailcatReceiveModal() {
   const notInstalled = tc && !tc.installed;
 
   return (
-    <div className="modal-overlay">
-      <div className="modal">
-        <div className="modal-head">
-          <span className="modal-title">Receive via tailcat</span>
-          <button className="btn x" onClick={closeTailcatReceive}>
-            ✕
-          </button>
-        </div>
-        <div className="modal-body">
-          {notInstalled ? (
-            <p className="confirm-text">
-              tailcat isn't installed on this machine.{' '}
-              <button className="linkbtn" onClick={() => openExternal(INSTALL_URL).catch(() => copyText(INSTALL_URL))}>
-                Install it
-              </button>
-              , then try again.
-            </p>
-          ) : (
-            <>
-              <p className="tc-sub">
-                Paste the address, link or <code>tailcat cp</code> command you were sent. Owldrop downloads every file in
-                the share.
-              </p>
-              <textarea
-                className="tc-input"
-                rows={3}
-                spellCheck={false}
-                autoFocus={!st.input}
-                placeholder="tc… address, https://owldrop.app/r#… link, or tailcat cp command"
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  setShare(null);
-                  setErr('');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    lookUp(input);
-                  } else if (e.key === 'Escape') closeTailcatReceive();
-                }}
-              />
-              {busy && !share && <p className="tc-sub">Connecting to the share… (this can take a few seconds)</p>}
-              {err && <p className="tc-err">{err}</p>}
-              {share && (
-                <>
-                  <div className="tc-files">
-                    {share.files.slice(0, PREVIEW_ROWS).map((f) => (
-                      <div key={f.path} className="tc-file">
-                        <span className="name">{f.path}</span>
-                        <span className="hint">{fmtSize(f.size)}</span>
-                      </div>
-                    ))}
-                    {share.files.length > PREVIEW_ROWS && (
-                      <div className="tc-file hint">…and {share.files.length - PREVIEW_ROWS} more</div>
-                    )}
-                  </div>
-                  <p className="tc-sub">
-                    {share.files.length} file{share.files.length === 1 ? '' : 's'} · {fmtSize(share.total)}. Only accept
-                    files from people you trust.
-                  </p>
-                  <label className="dir-field">
-                    <span>Save to</span>
-                    <input type="text" value={dir} onChange={(e) => setDir(e.target.value)} spellCheck={false} autoComplete="off" />
-                  </label>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        <div className="modal-foot">
+    <Modal
+      title="Receive via tailcat"
+      className="compact"
+      onClose={closeTailcatReceive}
+      foot={
+        <>
           <span className="spacer" />
           <button className="btn ghost" onClick={closeTailcatReceive}>
             Cancel
@@ -153,9 +90,73 @@ export function TailcatReceiveModal() {
               {busy ? 'Connecting…' : 'Look up'}
             </button>
           )}
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {notInstalled ? (
+        <p className="confirm-text">
+          tailcat isn't installed on this machine.{' '}
+          <ExternalLink href={INSTALL_URL}>Install it</ExternalLink>
+          , then try again.
+        </p>
+      ) : (
+        <>
+          <p className="tc-sub">
+            Paste the address, link or <code>tailcat cp</code> command you were sent. Owldrop downloads every file in
+            the share.
+          </p>
+          <textarea
+            className="tc-input"
+            rows={3}
+            spellCheck={false}
+            data-autofocus
+            aria-label="Address, link or command"
+            placeholder="tc… address, https://owldrop.app/r#… link, or tailcat cp command"
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setShare(null);
+              setErr('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                lookUp(input);
+              }
+            }}
+          />
+          {busy && !share && <p className="tc-sub">Connecting to the share… (this can take a few seconds)</p>}
+          {err && (
+            <p className="tc-err" role="alert">
+              {err}
+            </p>
+          )}
+          {share && (
+            <>
+              <div className="tc-files">
+                {share.files.slice(0, PREVIEW_ROWS).map((f) => (
+                  <div key={f.path} className="tc-file">
+                    <span className="name">{f.path}</span>
+                    <span className="hint">{fmtSize(f.size)}</span>
+                  </div>
+                ))}
+                {share.files.length > PREVIEW_ROWS && (
+                  <div className="tc-file hint">…and {share.files.length - PREVIEW_ROWS} more</div>
+                )}
+              </div>
+              <p className="tc-sub">
+                {share.files.length} file{share.files.length === 1 ? '' : 's'} · {fmtSize(share.total)}. Only accept
+                files from people you trust.
+              </p>
+              <label className="dir-field">
+                <span>Save to</span>
+                <input type="text" value={dir} onChange={(e) => setDir(e.target.value)} spellCheck={false} autoComplete="off" />
+              </label>
+            </>
+          )}
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -210,7 +211,7 @@ export function TailcatReceives() {
             )}
             {r.done && !r.err && (
               <button className="btn mini" onClick={() => openPathWithWarning(r.dir)}>
-                Folder
+                Show in folder
               </button>
             )}
             <button className="btn mini" onClick={() => drop(r)}>

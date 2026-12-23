@@ -37,6 +37,12 @@ export interface Device {
   hidden?: boolean; // operator hid it from the Send picker (Settings)
 }
 
+export interface SendTarget {
+  id: string;
+  name: string;
+  os: string;
+}
+
 export interface WaitingFile {
   name: string;
   size: number;
