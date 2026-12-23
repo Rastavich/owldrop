@@ -386,6 +386,9 @@ jobs:
         run: |
           $exe = Get-ChildItem build -Filter *.exe | Where-Object { $_.Name -notmatch 'installer' } | Select-Object -First 1
           if (-not $exe) { throw 'no app exe found' }
+          # Keep CI runs out of the usage stats.
+          New-Item -ItemType Directory -Force "$env:APPDATA\owldrop" | Out-Null
+          Set-Content -Encoding ascii "$env:APPDATA\owldrop\config.json" '{"telemetry":false}'
           $p = Start-Process -FilePath $exe.FullName -PassThru
           try {
             $ok = $false
@@ -409,6 +412,9 @@ jobs:
           trap 'hdiutil detach /Volumes/* -quiet || true' EXIT
           APP=$(find /Volumes -maxdepth 2 -name '*.app' | head -1)
           BIN=$(find "$APP" -path '*/MacOS/*' -type f | head -1)
+          # Keep CI runs out of the usage stats.
+          mkdir -p "$HOME/Library/Application Support/owldrop"
+          echo '{"telemetry":false}' > "$HOME/Library/Application Support/owldrop/config.json"
           echo "launching $BIN"
           "$BIN" > /tmp/owd-smoke.log 2>&1 &
           PID=$!

@@ -8,7 +8,7 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
-## [Unreleased]
+## [0.12.1]
 
 ### Changed
 
@@ -16,6 +16,12 @@ notes and publishes this file to the public install repository, where
   stays in the tray now reports one heartbeat per day, and events from the
   last minute are sent on quit instead of being lost. Builds from source
   (version `dev`) no longer report anything.
+
+### Security
+
+- **Quitting on macOS stops "Send to anyone" shares** — the app exited
+  before ending its shares, so a share link could keep working after Owldrop
+  was closed.
 
 ### Fixed
 

@@ -24,7 +24,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -684,12 +683,13 @@ func linkOrCopy(src, dst string) error {
 	return out.Close()
 }
 
-// tailcatShutdown is called on app exit so no tailcat process outlives us.
-func (s *server) tailcatShutdown(ctx context.Context) {
+// tailcatShutdown is called on app exit so no tailcat process outlives us: a
+// share's address would keep working. Waits at most 5s; safe to call twice.
+func (s *server) tailcatShutdown() {
 	done := make(chan struct{})
 	go func() { s.tailcat.stopAll(); close(done) }()
 	select {
 	case <-done:
-	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
 	}
 }
