@@ -4,8 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:; img-src 'self' data:">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>Owldrop</title>
+<script>
+// Before first paint, so the page never flashes the wrong theme. Same rule as src/theme.ts.
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('owldrop-theme'); } catch (e) {}
+  if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
 </head>
 <body>
 <div id="root"></div>

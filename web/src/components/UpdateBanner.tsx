@@ -8,11 +8,11 @@ export default function UpdateBanner() {
   if (!update?.available) return null;
 
   return (
-    <div className="update-banner">
-      <span>
+    <div className="notice">
+      <span className="grow">
         Version <strong>{update.latest}</strong> is available (you're on {update.current}).
       </span>
-      <Link to="/settings" className="btn mini">
+      <Link to="/settings" className="btn sm">
         Open Settings
       </Link>
     </div>

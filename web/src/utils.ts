@@ -57,25 +57,11 @@ export function fmtAge(t: string): string {
 
 const IMG = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'bmp', 'avif', 'raw'];
 const VID = ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v'];
-const AUD = ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus'];
-const ARC = ['zip', 'tar', 'gz', 'bz2', 'xz', '7z', 'rar', 'zst'];
 const DOC = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'md', 'txt', 'rtf', 'csv'];
 const CODE = ['go', 'rs', 'py', 'js', 'ts', 'c', 'h', 'cpp', 'java', 'sh', 'html', 'css', 'json', 'yaml', 'yml', 'toml'];
 
-export type ChipClass = 'c-img' | 'c-vid' | 'c-aud' | 'c-arc' | 'c-doc' | 'c-code' | '';
-
-export function chipClass(name: string): ChipClass {
-  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-  if (IMG.includes(ext)) return 'c-img';
-  if (VID.includes(ext)) return 'c-vid';
-  if (AUD.includes(ext)) return 'c-aud';
-  if (ARC.includes(ext)) return 'c-arc';
-  if (DOC.includes(ext)) return 'c-doc';
-  if (CODE.includes(ext)) return 'c-code';
-  return '';
-}
-
-export function chipLabel(name: string): string {
+/** Short extension label for a file tile ("PDF", "FILE"). */
+export function extLabel(name: string): string {
   const i = name.lastIndexOf('.');
   if (i <= 0 || i === name.length - 1) return 'FILE';
   const e = name.slice(i + 1).toUpperCase();
@@ -85,10 +71,10 @@ export function chipLabel(name: string): string {
 export type FileType = 'img' | 'vid' | 'doc' | 'other';
 
 export function fileType(name: string): FileType {
-  const cls = chipClass(name);
-  if (cls === 'c-img') return 'img';
-  if (cls === 'c-vid') return 'vid';
-  if (cls === 'c-doc' || cls === 'c-code') return 'doc';
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  if (IMG.includes(ext)) return 'img';
+  if (VID.includes(ext)) return 'vid';
+  if (DOC.includes(ext) || CODE.includes(ext)) return 'doc';
   return 'other';
 }
 

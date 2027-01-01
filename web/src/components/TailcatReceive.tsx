@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { dropTailcatReceive, getConfig, getTailcat, inspectTailcat, receiveTailcat } from '../api';
 import { closeTailcatReceive, tailcatReceiveStore, toast, useStore } from '../store';
-import { fmtSize, pct } from '../utils';
+import { fmtSize } from '../utils';
 import type { TailcatInspect, TailcatReceive } from '../types';
 import { openPathWithWarning } from './ConfirmModal';
+import { Progress } from './Controls';
 import ExternalLink from './ExternalLink';
 import Modal from './Modal';
 
@@ -73,20 +74,19 @@ export function TailcatReceiveModal() {
   return (
     <Modal
       title="Receive via tailcat"
-      className="compact"
       onClose={closeTailcatReceive}
       foot={
         <>
           <span className="spacer" />
-          <button className="btn ghost" onClick={closeTailcatReceive}>
+          <button className="btn" onClick={closeTailcatReceive}>
             Cancel
           </button>
           {share ? (
-            <button className="btn" disabled={busy || !dir.trim()} onClick={download}>
+            <button className="btn primary" disabled={busy || !dir.trim()} onClick={download}>
               Download
             </button>
           ) : (
-            <button className="btn" disabled={busy || !input.trim() || !!notInstalled} onClick={() => lookUp(input)}>
+            <button className="btn primary" disabled={busy || !input.trim() || !!notInstalled} onClick={() => lookUp(input)}>
               {busy ? 'Connecting…' : 'Look up'}
             </button>
           )}
@@ -101,12 +101,12 @@ export function TailcatReceiveModal() {
         </p>
       ) : (
         <>
-          <p className="tc-sub">
+          <p className="note">
             Paste the address, link or <code>tailcat cp</code> command you were sent. Owldrop downloads every file in
             the share.
           </p>
           <textarea
-            className="tc-input"
+            className="input mono"
             rows={3}
             spellCheck={false}
             data-autofocus
@@ -125,9 +125,9 @@ export function TailcatReceiveModal() {
               }
             }}
           />
-          {busy && !share && <p className="tc-sub">Connecting to the share… (this can take a few seconds)</p>}
+          {busy && !share && <p className="note">Connecting to the share. This can take a few seconds.</p>}
           {err && (
-            <p className="tc-err" role="alert">
+            <p className="note err confirm-text" role="alert">
               {err}
             </p>
           )}
@@ -136,21 +136,21 @@ export function TailcatReceiveModal() {
               <div className="tc-files">
                 {share.files.slice(0, PREVIEW_ROWS).map((f) => (
                   <div key={f.path} className="tc-file">
-                    <span className="name">{f.path}</span>
-                    <span className="hint">{fmtSize(f.size)}</span>
+                    <span className="ellipsis">{f.path}</span>
+                    <span className="muted">{fmtSize(f.size)}</span>
                   </div>
                 ))}
                 {share.files.length > PREVIEW_ROWS && (
-                  <div className="tc-file hint">…and {share.files.length - PREVIEW_ROWS} more</div>
+                  <div className="tc-file muted">…and {share.files.length - PREVIEW_ROWS} more</div>
                 )}
               </div>
-              <p className="tc-sub">
+              <p className="note">
                 {share.files.length} file{share.files.length === 1 ? '' : 's'} · {fmtSize(share.total)}. Only accept
                 files from people you trust.
               </p>
-              <label className="dir-field">
+              <label className="field">
                 <span>Save to</span>
-                <input type="text" value={dir} onChange={(e) => setDir(e.target.value)} spellCheck={false} autoComplete="off" />
+                <input className="input mono grow" type="text" value={dir} onChange={(e) => setDir(e.target.value)} spellCheck={false} autoComplete="off" />
               </label>
             </>
           )}
@@ -171,10 +171,10 @@ export function TailcatReceives() {
       .catch((e) => toast(e instanceof Error ? e.message : String(e), undefined, 'err'))
       .finally(() => qc.invalidateQueries({ queryKey: ['tailcat'] }));
   return (
-    <div className="list tc-receives">
+    <div className="list" style={{ marginBottom: 12 }}>
       {receives.map((r) => (
         <div key={r.id} className="row">
-          <div className="chip c-arc">TC</div>
+          <div className="ext">TC</div>
           <div className="meta">
             <div className="name">
               {r.saved?.length ? r.saved.map((p) => p.split(/[\\/]/).pop()).join(', ') : 'tailcat share'}
@@ -182,39 +182,32 @@ export function TailcatReceives() {
             </div>
             {r.done ? (
               r.err ? (
-                <div className="sub" style={{ color: r.err === 'cancelled' ? 'var(--muted)' : 'var(--red)' }}>
+                <div className={'note' + (r.err === 'cancelled' ? '' : ' err')}>
                   {r.err === 'cancelled' ? 'Cancelled' : r.err}
                 </div>
               ) : (
-                <div className="sub" style={{ color: 'var(--green)' }}>
-                  ✓ Saved to {r.dir} · {fmtSize(r.total)}
+                <div className="note ok">
+                  Saved to {r.dir} · {fmtSize(r.total)}
                 </div>
               )
+            ) : r.total > 0 ? (
+              <Progress verb={'Receiving ' + (r.current ?? '')} done={r.received} total={r.total} />
             ) : (
-              <div className="bar">
-                <div className="track">
-                  <div className="fill" style={{ width: pct(r.received, r.total) + '%' }} />
-                </div>
-                <div className="lbl">
-                  {r.total > 0
-                    ? `receiving ${r.current ?? ''}… ${fmtSize(r.received)} / ${fmtSize(r.total)} (${pct(r.received, r.total)}%)`
-                    : 'connecting to the share…'}
-                </div>
-              </div>
+              <div className="note">Connecting to the share…</div>
             )}
           </div>
           <div className="actions">
             {r.done && !r.err && r.saved?.length === 1 && (
-              <button className="btn mini" onClick={() => openPathWithWarning(r.saved![0])}>
+              <button className="btn sm" onClick={() => openPathWithWarning(r.saved![0])}>
                 Open
               </button>
             )}
             {r.done && !r.err && (
-              <button className="btn mini" onClick={() => openPathWithWarning(r.dir)}>
+              <button className="btn sm" onClick={() => openPathWithWarning(r.dir)}>
                 Show in folder
               </button>
             )}
-            <button className="btn mini" onClick={() => drop(r)}>
+            <button className="btn sm" onClick={() => drop(r)}>
               {r.done ? 'Dismiss' : 'Cancel'}
             </button>
           </div>

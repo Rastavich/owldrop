@@ -54,35 +54,37 @@ export default function EmptyInbox() {
   const phoneUrl = phone?.url || '';
 
   return (
-    <div className="empty empty-onboard">
-      <p className="t">Your inbox is empty</p>
-      <p className="s">Files sent to this machine with Taildrop or a drop link wait here until you save them.</p>
-      <div className="onboard-actions">
-        <button className="btn" disabled={busy} onClick={dropTest}>
+    <div className="panel empty">
+      <h2>Your inbox is empty</h2>
+      <p className="note">Files sent to this machine with Taildrop or a drop link wait here until you save them.</p>
+      <div className="empty-actions">
+        <button className="btn primary" disabled={busy} onClick={dropTest}>
           Try it with a test file
         </button>
-        <button className="btn ghost" disabled={busy} onClick={mintLink}>
+        <button className="btn" disabled={busy} onClick={mintLink}>
           Copy a drop link
         </button>
-        <Link to="/sync" className="btn ghost">
+        <Link to="/sync" className="btn">
           Post something on Sync
         </Link>
       </div>
       {phoneUrl ? (
-        <div className="phone-qr">
+        <div className="phone">
           {/* Same-origin PNG: CSP is img-src 'self' data: — blob: URLs render as a blank box. */}
-          <img src={'/api/qr?u=' + encodeURIComponent(phoneUrl)} width={160} height={160} alt="QR code to open Owldrop on your phone" />
+          <img src={'/api/qr?u=' + encodeURIComponent(phoneUrl)} width={132} height={132} alt="QR code to open Owldrop on your phone" />
           <div>
-            <p className="t">Open on your phone</p>
-            <p className="s">On the same tailnet, scan or visit:</p>
-            <code className="phone-url">{phoneUrl}</code>
-            <button className="btn ghost mini" onClick={() => copyText(phoneUrl)}>
-              Copy URL
-            </button>
+            <h2>Open on your phone</h2>
+            <p className="note">On the same tailnet, scan the code or visit:</p>
+            <code>{phoneUrl}</code>
+            <div>
+              <button className="btn sm" onClick={() => copyText(phoneUrl)}>
+                Copy URL
+              </button>
+            </div>
           </div>
         </div>
       ) : (
-        <p className="s onboard-hint">
+        <p className="note" style={{ marginTop: 20 }}>
           To send from a phone browser, turn on <strong>LAN mode</strong> in{' '}
           <Link to="/settings">Settings</Link>. Public HTTPS on your <code>*.ts.net</code> name is drop links only — the
           QR uses your tailnet IP instead.

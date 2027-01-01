@@ -34,16 +34,16 @@ export default function ConnectBanner() {
   // download page — "start the service" guidance is meaningless here.
   if (!data.reachable && !data.installed) {
     return (
-      <div className="connect-banner">
+      <div className="notice wait">
         <span className="dot" />
-        <div className="col">
-          <p>Owldrop needs Tailscale to reach your devices — it isn't installed yet.</p>
-          <p className="sub2">Install it, sign in, and this window connects on its own.</p>
+        <div className="grow">
+          <p>Owldrop needs Tailscale to reach your devices, and it isn't installed yet.</p>
+          <p className="note">Install it, sign in, and this window connects on its own.</p>
         </div>
-        <button className="btn" disabled={download.isPending} onClick={() => download.mutate()}>
+        <button className="btn sm primary" disabled={download.isPending} onClick={() => download.mutate()}>
           {download.isPending ? 'Opening…' : 'Download Tailscale'}
         </button>
-        <button className="btn ghost" onClick={retry}>
+        <button className="btn sm" onClick={retry}>
           Retry
         </button>
       </div>
@@ -51,19 +51,19 @@ export default function ConnectBanner() {
   }
 
   return (
-    <div className="connect-banner">
+    <div className="notice wait">
       <span className="dot" />
-      <p>{data.hint || 'Not connected to your tailnet.'}</p>
+      <p className="grow">{data.hint || 'Not connected to your tailnet.'}</p>
       {!data.reachable ? (
-        <button className="btn ghost" onClick={retry}>
+        <button className="btn sm" onClick={retry}>
           Retry
         </button>
       ) : ['NeedsLogin', 'NoState', 'Stopped'].includes(data.backendState) ? (
-        <button className="btn" disabled={up.isPending} onClick={() => up.mutate()}>
+        <button className="btn sm primary" disabled={up.isPending} onClick={() => up.mutate()}>
           {up.isPending ? 'Connecting…' : 'Connect'}
         </button>
       ) : (
-        <span className="sub2">waiting…</span>
+        <span className="note">Waiting…</span>
       )}
     </div>
   );

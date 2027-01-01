@@ -2,9 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { clearHistory as clearHistoryApi, getHistory } from '../api';
 import { openPathWithWarning } from '../components/ConfirmModal';
+import { SearchField, Segmented } from '../components/Controls';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { confirmDialog, toast } from '../store';
-import { chipClass, chipLabel, dirName, errText, fmtAge, fmtSize, isMobileOS } from '../utils';
+import { dirName, errText, extLabel, fmtAge, fmtSize, isMobileOS } from '../utils';
 import type { HistoryEvent } from '../types';
 
 type HistoryFilter = 'all' | 'received' | 'sent';
@@ -90,64 +92,56 @@ export default function History() {
   };
 
   return (
-    <section className="pane">
-      {events.length > 0 && (
-        <>
-          <div className="toolbar">
-            <input
-              className="search"
-              type="search"
-              aria-label="Search history"
-              placeholder="Search by name or folder…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            <span className="stats">
-              {stats?.received ?? 0} received ({fmtSize(stats?.receivedBytes ?? 0)}) · {stats?.sent ?? 0} sent ({fmtSize(stats?.sentBytes ?? 0)})
-            </span>
-            <button className="btn ghost" onClick={exportJson}>
+    <>
+      <PageHead
+        title="History"
+        sub={
+          events.length > 0
+            ? `${stats?.received ?? 0} received (${fmtSize(stats?.receivedBytes ?? 0)}), ${stats?.sent ?? 0} sent (${fmtSize(stats?.sentBytes ?? 0)})`
+            : 'Kept on this machine only'
+        }
+      >
+        {events.length > 0 && (
+          <>
+            <button className="btn quiet danger" onClick={clear}>
+              Clear&hellip;
+            </button>
+            <button className="btn" onClick={exportJson}>
               Export
             </button>
-            <button className="btn ghost" onClick={clear}>
-              Clear…
-            </button>
-          </div>
-          <div className="chips" role="group" aria-label="Direction">
-            {(
-              [
-                ['all', 'All'],
-                ['received', 'Received'],
-                ['sent', 'Sent'],
-              ] as [HistoryFilter, string][]
-            ).map(([f, label]) => (
-              <button key={f} className={'chip-btn' + (filter === f ? ' active' : '')} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </>
+          </>
+        )}
+      </PageHead>
+      {events.length > 0 && (
+        <div className="toolbar">
+          <SearchField placeholder="Search by name or folder" value={search} onChange={setSearch} />
+          <Segmented
+            label="Direction"
+            options={[
+              ['all', 'All'],
+              ['received', 'Received'],
+              ['sent', 'Sent'],
+            ]}
+            value={filter}
+            onChange={setFilter}
+          />
+        </div>
       )}
 
       {!data ? (
         <QueryStatus query={historyQuery} what="the history" />
       ) : events.length === 0 ? (
-        <div className="empty">
-          <svg viewBox="0 0 48 48" fill="none">
-            <circle cx="24" cy="24" r="16" stroke="#8a93a8" strokeWidth="2.5" />
-            <path d="M24 14v10l7 4" stroke="#8a93a8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <p className="t">No history yet</p>
-          <p className="s">Files you receive or send will be logged here, along with where they ended up.</p>
+        <div className="panel empty">
+          <h2>No history yet</h2>
+          <p className="note">Files you receive or send are logged here, along with where they ended up.</p>
         </div>
       ) : (
         <div className="list">
           {visible.length === 0 && (
-            <div className="empty small">
-              <p className="t">Nothing matches</p>
+            <div className="row">
+              <span className="spacer muted">Nothing matches</span>
               <button
-                className="btn ghost mini"
+                className="btn sm"
                 onClick={() => {
                   setSearch('');
                   setFilter('all');
@@ -164,18 +158,18 @@ export default function History() {
       )}
       {pageCount > 1 && (
         <div className="pager">
-          <button className="btn ghost mini" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
-            ← Prev
+          <button className="btn sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+            Previous
           </button>
-          <span className="pager-info">
+          <span>
             Page {safePage} of {pageCount} · {visible.length} entries
           </span>
-          <button className="btn ghost mini" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>
-            Next →
+          <button className="btn sm" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>
+            Next
           </button>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
@@ -191,7 +185,7 @@ function HistoryRow({ session }: { session: Session }) {
   const sub: React.ReactNode[] = [];
   sub.push(
     <span key="st" className={'status ' + (mobile ? 'sent' : status)}>
-      {status}
+      {status[0].toUpperCase() + status.slice(1)}
     </span>,
   );
   if (isSend) {
@@ -211,18 +205,18 @@ function HistoryRow({ session }: { session: Session }) {
 
   return (
     <div className="row">
-      <div className={'chip ' + chipClass(session.name)}>{chipLabel(session.name)}</div>
+      <div className="ext">{extLabel(session.name)}</div>
       <div className="meta">
         <div className="name">{session.name}</div>
         <div className="sub">{sub}</div>
-        {savedPath && <div className="hpath">{savedPath}</div>}
+        {savedPath && <div className="path">{savedPath}</div>}
       </div>
       {savedPath && (
         <div className="actions">
-          <button className="btn mini" onClick={() => openPathWithWarning(savedPath)}>
+          <button className="btn sm" onClick={() => openPathWithWarning(savedPath)}>
             Open
           </button>
-          <button className="btn mini" onClick={() => openPathWithWarning(dirName(savedPath))}>
+          <button className="btn sm quiet" onClick={() => openPathWithWarning(dirName(savedPath))}>
             Show in folder
           </button>
         </div>

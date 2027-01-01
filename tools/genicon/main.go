@@ -1,7 +1,7 @@
 // genicon generates the Owldrop owl mark in two forms:
 //
 //   - icon.png: two cream facial discs, dark pupils and a gold beak on the
-//     brand indigo→violet rounded square, matching site/public/favicon.svg
+//     brand pine-green rounded square, matching site/public/favicon.svg
 //     (the vector master; keep the two in sync when tweaking shapes).
 //   - tray_template.png: the same owl as a black-on-transparent silhouette
 //     for the macOS menu bar. macOS tints template images from their alpha
@@ -44,11 +44,10 @@ func appIcon() *image.RGBA {
 	)
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 
-	cream := [3]float64{0xef, 0xea, 0xff}
-	dark := [3]float64{0x1a, 0x14, 0x40}
-	gold := [3]float64{0xff, 0xb2, 0x24}
-	gradA := [3]float64{0x6d, 0x7b, 0xff}
-	gradB := [3]float64{0x9a, 0x5c, 0xff}
+	cream := [3]float64{0xf3, 0xf2, 0xea}
+	dark := [3]float64{0x10, 0x24, 0x1c}
+	gold := [3]float64{0xf2, 0xb3, 0x3d}
+	pine := [3]float64{0x1d, 0x4a, 0x3a}
 
 	const radius = 112.0
 	inRoundedRect := func(x, y float64) bool {
@@ -81,12 +80,7 @@ func appIcon() *image.RGBA {
 					case inCircles(discs, x, y) || inTris(tufts, x, y):
 						c = cream
 					default:
-						t := (x + y) / (2 * size)
-						c = [3]float64{
-							gradA[0] + (gradB[0]-gradA[0])*t,
-							gradA[1] + (gradB[1]-gradA[1])*t,
-							gradA[2] + (gradB[2]-gradA[2])*t,
-						}
+						c = pine
 					}
 					r += c[0]
 					g += c[1]

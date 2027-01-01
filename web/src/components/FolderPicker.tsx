@@ -4,6 +4,7 @@ import { browse, CONFIG, mkdir as mkdirApi, patchConfig } from '../api';
 import { saveFiles } from '../transfers';
 import { closeDirPicker, pickerStore, toast, useStore } from '../store';
 import { errText } from '../utils';
+import Icon from './Icon';
 import Modal from './Modal';
 
 export default function FolderPicker() {
@@ -91,10 +92,10 @@ function Picker() {
           {newName !== null ? (
             <>
               <input
-                id="dir-new-name"
+                className="input"
                 type="text"
                 aria-label="New folder name"
-                placeholder="folder name…"
+                placeholder="Folder name"
                 autoFocus
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -106,27 +107,27 @@ function Picker() {
                   }
                 }}
               />
-              <button className="btn ghost" disabled={!newName.trim()} onClick={createDir}>
+              <button className="btn" disabled={!newName.trim()} onClick={createDir}>
                 Create
               </button>
             </>
           ) : (
-            <button className="btn ghost" disabled={!listing} onClick={() => setNewName('')}>
+            <button className="btn quiet" disabled={!listing} onClick={() => setNewName('')}>
               New folder…
             </button>
           )}
           <span className="spacer" />
-          <button className="btn ghost" onClick={closeDirPicker}>
+          <button className="btn" onClick={closeDirPicker}>
             Cancel
           </button>
-          <button className="btn" onClick={useDir}>
+          <button className="btn primary" onClick={useDir}>
             {files ? 'Save here' : 'Use this folder'}
           </button>
         </>
       }
     >
       <input
-        id="dir-path"
+        className="input mono"
         type="text"
         aria-label="Folder path"
         data-autofocus
@@ -142,27 +143,19 @@ function Picker() {
         }}
       />
       {problem && (
-        <p className="tc-err" role="alert">
+        <p className="note err" role="alert">
           {problem}
         </p>
       )}
       <div className="dir-list">
         {rows.map((r) => (
           <button key={r.name} className="dir-row" onClick={() => go(r.path)} aria-label={r.name === '..' ? 'Parent folder' : r.name}>
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <path
-                d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>{r.name}</span>
+            <Icon name="folder" size={16} />
+            <span className="ellipsis">{r.name}</span>
           </button>
         ))}
-        {isPending && <p className="dir-note loading">Loading…</p>}
-        {listing && listing.dirs.length === 0 && <p className="dir-note">No folders in here.</p>}
+        {isPending && <p className="note dir-note loading">Loading…</p>}
+        {listing && listing.dirs.length === 0 && <p className="note dir-note">No folders in here.</p>}
       </div>
     </Modal>
   );

@@ -45,31 +45,30 @@ export default function UpdatePopup() {
   return (
     <Modal
       title="New version available"
-      className="compact"
       onClose={later}
       locked={downloading}
       foot={
         <>
           <span className="spacer" />
-          <button className="btn ghost" onClick={later} disabled={downloading}>
+          <button className="btn" onClick={later} disabled={downloading}>
             Later
           </button>
           {update.autoInstall ? (
-            <button className="btn" data-autofocus onClick={install} disabled={busy || downloading}>
+            <button className="btn primary" data-autofocus onClick={install} disabled={busy || downloading}>
               {actionLabel}
             </button>
           ) : (
-            <ExternalLink className="btn" href={DOWNLOAD_URL}>
+            <ExternalLink className="btn primary" href={DOWNLOAD_URL}>
               Download the latest version
             </ExternalLink>
           )}
         </>
       }
     >
-      <p className="update-lead">
-        Owldrop <strong>{latest}</strong> is out — you're running {update.current}.
+      <p>
+        Owldrop <strong>{latest}</strong> is out. You're running {update.current}.
       </p>
-      <p className="update-hint">
+      <p className="note">
         {downloading
           ? 'Downloading the update — the app restarts into it when it is ready.'
           : update.autoInstall

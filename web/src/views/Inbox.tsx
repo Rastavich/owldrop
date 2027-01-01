@@ -3,21 +3,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CONFIG, getConfig, getInbox, patchConfig } from '../api';
 import { deleteFile, saveFiles } from '../transfers';
 import { openDirPicker, openTailcatReceive, toast, transfersStore, useStore } from '../store';
-import { chipClass, chipLabel, errText, fileType, fmtAge, fmtSize, pct } from '../utils';
+import { errText, extLabel, fileType, fmtAge, fmtSize } from '../utils';
 import type { AppConfig, SaveProgress, WaitingFile } from '../types';
 import EmptyInbox from './EmptyInbox';
+import { Progress, SearchField, Segmented, Switch } from '../components/Controls';
+import Icon from '../components/Icon';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { TailcatReceives } from '../components/TailcatReceive';
 
 type InboxType = 'all' | 'img' | 'vid' | 'doc' | 'other';
 
-const TYPE_LABELS: Record<InboxType, string> = {
-  all: 'All',
-  img: 'Images',
-  vid: 'Videos',
-  doc: 'Docs',
-  other: 'Other',
-};
+const TYPES: [InboxType, string][] = [
+  ['all', 'All'],
+  ['img', 'Images'],
+  ['vid', 'Videos'],
+  ['doc', 'Docs'],
+  ['other', 'Other'],
+];
 
 const NO_FILES: WaitingFile[] = [];
 
@@ -118,96 +121,85 @@ export default function Inbox() {
   };
 
   const typedDir = dir.trim();
+  const total = visible.reduce((n, f) => n + Math.max(0, f.size), 0);
+  const waiting = `${filtered ? `${visible.length} of ` : ''}${inbox.length} file${inbox.length === 1 ? '' : 's'}`;
 
   return (
-    <section className="pane">
-      <div className="toolbar">
-        <div className="dir-field">
-          <label htmlFor="save-dir">Save to</label>
-          <input id="save-dir" type="text" value={dir} onChange={(e) => setDir(e.target.value)} spellCheck={false} autoComplete="off" />
-          {typedDir && typedDir !== defaultDir && (
-            <button className="linkbtn" onClick={() => updateConfig({ saveDir: typedDir }, (c) => 'Default save folder: ' + c.saveDir)}>
-              Make default
-            </button>
-          )}
-        </div>
-        <button className="btn ghost" onClick={() => openDirPicker(null)}>
-          Browse…
+    <>
+      <PageHead title="Inbox" sub={inbox.length ? `${waiting} waiting, ${fmtSize(total)}` : 'Nothing waiting'}>
+        <button className="btn quiet" onClick={() => openTailcatReceive()} title="Download files someone shared with tailcat">
+          Receive via tailcat
         </button>
-        <button className="btn ghost" onClick={() => openTailcatReceive()} title="Download files someone shared with tailcat">
-          Receive via tailcat…
-        </button>
-      </div>
-      <div className="toolbar">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!!config?.autoSave}
-            disabled={!config}
-            onChange={(e) =>
-              updateConfig({ autoSave: e.target.checked }, (c) =>
-                c.autoSave ? 'Auto-save on — incoming files go straight to ' + c.saveDir : 'Auto-save off',
-              )
-            }
-          />
-          Auto-save incoming files
-        </label>
         {visible.length > 0 && (
           <>
-            <span className="spacer" />
-            <button className="btn ghost" onClick={() => openDirPicker(visible)}>
-              {filtered ? 'Save shown to…' : 'Save all to…'}
+            <button className="btn" onClick={() => openDirPicker(visible)}>
+              {filtered ? 'Save shown to' : 'Save all to'}&hellip;
             </button>
-            <button className="btn" onClick={() => saveFiles(visible, dir)}>
+            <button className="btn primary" onClick={() => saveFiles(visible, dir)}>
               {filtered ? `Save ${visible.length} shown` : 'Save all'}
             </button>
           </>
         )}
+      </PageHead>
+
+      <div className="panel dest">
+        <Icon name="folder" />
+        <label className="field">
+          <span>Save to</span>
+          <input
+            className="input sm mono grow"
+            type="text"
+            value={dir}
+            onChange={(e) => setDir(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </label>
+        {typedDir && typedDir !== defaultDir && (
+          <button className="btn sm" onClick={() => updateConfig({ saveDir: typedDir }, (c) => 'Default save folder: ' + c.saveDir)}>
+            Make default
+          </button>
+        )}
+        <button className="btn sm" onClick={() => openDirPicker(null)}>
+          Browse&hellip;
+        </button>
+        <label className="check auto">
+          Auto-save
+          <Switch
+            label="Auto-save incoming files"
+            checked={!!config?.autoSave}
+            disabled={!config}
+            onChange={(on) =>
+              updateConfig({ autoSave: on }, (c) =>
+                c.autoSave ? 'Auto-save on — incoming files go straight to ' + c.saveDir : 'Auto-save off',
+              )
+            }
+          />
+        </label>
       </div>
 
       {inbox.length > 0 && (
-        <>
-          <div className="toolbar searchbar">
-            <input
-              ref={searchRef}
-              id="inbox-search"
-              className="search"
-              type="search"
-              aria-label="Filter files"
-              placeholder="Filter files…"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-                setSelIdx(-1);
-              }}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            {filtered && (
-              <span className="stats">
-                {visible.length} of {inbox.length}
-              </span>
-            )}
-          </div>
-          <div className="chips" role="group" aria-label="File type">
-            {(Object.keys(TYPE_LABELS) as InboxType[]).map((t) => (
-              <button
-                key={t}
-                className={'chip-btn' + (type === t ? ' active' : '')}
-                aria-pressed={type === t}
-                onClick={() => {
-                  setType(t);
-                  setSelIdx(-1);
-                }}
-              >
-                {TYPE_LABELS[t]}
-              </button>
-            ))}
-            <span className="hint keys">
-              <kbd>j</kbd> <kbd>k</kbd> select · <kbd>s</kbd> save · <kbd>d</kbd> delete · <kbd>/</kbd> filter
-            </span>
-          </div>
-        </>
+        <div className="toolbar">
+          <SearchField
+            ref={searchRef}
+            id="inbox-search"
+            placeholder="Filter files"
+            value={filter}
+            onChange={(v) => {
+              setFilter(v);
+              setSelIdx(-1);
+            }}
+          />
+          <Segmented
+            label="File type"
+            options={TYPES}
+            value={type}
+            onChange={(t) => {
+              setType(t);
+              setSelIdx(-1);
+            }}
+          />
+        </div>
       )}
 
       <TailcatReceives />
@@ -219,9 +211,9 @@ export default function Inbox() {
       ) : (
         <div className="list" ref={listRef}>
           {inbox.length > 0 && visible.length === 0 && (
-            <div className="empty small">
-              <p className="t">No files match</p>
-              <button className="btn ghost mini" onClick={clearFilter}>
+            <div className="row">
+              <span className="spacer muted">No files match</span>
+              <button className="btn sm" onClick={clearFilter}>
                 Clear filter
               </button>
             </div>
@@ -234,22 +226,23 @@ export default function Inbox() {
           )}
         </div>
       )}
-    </section>
-  );
-}
-
-function SaveBar({ st }: { st: SaveProgress }) {
-  return (
-    <div className="bar">
-      <div className="track">
-        <div className="fill" style={{ width: pct(st.written, st.size) + '%' }} />
-      </div>
-      <div className="lbl">
-        {st.size > 0
-          ? `saving… ${fmtSize(st.written)} / ${fmtSize(st.size)} (${pct(st.written, st.size)}%)`
-          : `saving… ${fmtSize(st.written)}`}
-      </div>
-    </div>
+      {inbox.length > 0 && (
+        <div className="keys">
+          <span>
+            <kbd>j</kbd> <kbd>k</kbd> select
+          </span>
+          <span>
+            <kbd>s</kbd> save
+          </span>
+          <span>
+            <kbd>d</kbd> delete
+          </span>
+          <span>
+            <kbd>/</kbd> filter
+          </span>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -266,7 +259,7 @@ function InboxRow({
 }) {
   return (
     <div className={'row' + (selected ? ' selected' : '')}>
-      <div className={'chip ' + chipClass(file.name)}>{chipLabel(file.name)}</div>
+      <div className="ext">{extLabel(file.name)}</div>
       <div className="meta">
         <div className="name">{file.name}</div>
         <div className="sub">
@@ -275,16 +268,16 @@ function InboxRow({
         </div>
       </div>
       {saving && !saving.done ? (
-        <SaveBar st={saving} />
+        <Progress verb="Saving" done={saving.written} total={saving.size} />
       ) : (
         <div className="actions">
-          <button className="btn mini danger" onClick={() => deleteFile(file)}>
+          <button className="btn sm quiet danger" onClick={() => deleteFile(file)}>
             Delete
           </button>
-          <button className="btn mini" onClick={() => openDirPicker([file])}>
+          <button className="btn sm" onClick={() => openDirPicker([file])}>
             Save to…
           </button>
-          <button className="btn mini primary" onClick={() => saveFiles([file], dir)}>
+          <button className="btn sm primary" onClick={() => saveFiles([file], dir)}>
             Save
           </button>
         </div>
@@ -297,11 +290,11 @@ function InboxRow({
 function SavingRow({ name, st }: { name: string; st: SaveProgress }) {
   return (
     <div className="row">
-      <div className={'chip ' + chipClass(name)}>{chipLabel(name)}</div>
+      <div className="ext">{extLabel(name)}</div>
       <div className="meta">
         <div className="name">{name}</div>
       </div>
-      <SaveBar st={st} />
+      <Progress verb="Saving" done={st.written} total={st.size} />
     </div>
   );
 }

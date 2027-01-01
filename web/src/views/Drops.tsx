@@ -8,6 +8,8 @@ import {
   setDropLinkAutoSave,
   setFunnel,
 } from '../api';
+import { Setting, Switch } from '../components/Controls';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { toast } from '../store';
 import { copyText, errText, fmtAge } from '../utils';
@@ -79,40 +81,20 @@ export default function Drops() {
   const archived = links.filter((l) => linkState(l) !== 'active');
 
   return (
-    <section className="pane">
-      <div className="page-head">
-        <h2>Drop links</h2>
-        <p className="muted">Send someone a link and they can drop files into your inbox from any browser.</p>
-      </div>
-
-      <div className="card">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!!funnel?.enabled}
-            disabled={!funnel || funnelBusy}
-            onChange={(e) => toggleFunnel(e.target.checked)}
-          />
-          Public access (Tailscale Funnel)
-        </label>
-        <p className="sub2">
-          {funnel?.enabled
-            ? 'Links work for anyone on the internet, no Tailscale needed. Only the drop pages are exposed, never this app.'
-            : 'Off: links only open on devices that can already reach this machine. Turn on to let anyone with a link send you files. Only the drop pages are exposed, never this app.'}
-        </p>
-      </div>
+    <>
+      <PageHead title="Drop links" sub="Send someone a link and they can drop files into your inbox from any browser." />
 
       <form
-        className="card dropform"
+        className="panel new-link"
         onSubmit={(e) => {
           e.preventDefault();
           create();
         }}
       >
-        <label className="field grow">
+        <label className="stacked grow">
           <span>From (optional)</span>
           <input
-            className="search"
+            className="input"
             type="text"
             placeholder="Who will use it"
             value={name}
@@ -121,17 +103,17 @@ export default function Drops() {
             autoComplete="off"
           />
         </label>
-        <label className="field">
+        <label className="stacked">
           <span>Expires after</span>
-          <select className="search" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+          <select className="select" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
             <option value="5">5 minutes</option>
             <option value="60">1 hour</option>
             <option value="1440">1 day</option>
           </select>
         </label>
-        <label className="field">
+        <label className="stacked">
           <span>Upload limit</span>
-          <select className="search" value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
+          <select className="select" value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
             <option value="0">No limit</option>
             <option value="1">1 per minute</option>
             <option value="3">3 per minute</option>
@@ -142,45 +124,74 @@ export default function Drops() {
         <label className="check" title="The link stops working after one upload, which can hold several files">
           <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} /> One upload only
         </label>
-        <button className="btn" type="submit" disabled={creating}>
+        <button className="btn primary" type="submit" disabled={creating}>
           {creating ? 'Creating…' : 'Create link'}
         </button>
       </form>
+
+      <div className="list" style={{ marginTop: 12 }}>
+        <Setting
+          title="Public access (Tailscale Funnel)"
+          control={
+            <Switch
+              label="Public access (Tailscale Funnel)"
+              checked={!!funnel?.enabled}
+              disabled={!funnel || funnelBusy}
+              onChange={toggleFunnel}
+            />
+          }
+        >
+          {funnel?.enabled
+            ? 'Links work for anyone on the internet, no Tailscale needed. Only the drop pages are exposed, never this app.'
+            : 'Off: links only open on devices that can already reach this machine. Turn on to let anyone with a link send you files. Only the drop pages are exposed, never this app.'}
+        </Setting>
+      </div>
+
+      <section className="group">
+      <div className="group-head">
+        <h2>Active links</h2>
+      </div>
 
       {!linksQuery.data ? (
         <QueryStatus query={linksQuery} what="your drop links" />
       ) : (
         <>
-          <div className="drop-links">
+          <div className="list">
             {active.map((l) => (
               <LinkCard key={l.token} link={l} showPublic={!!funnel?.enabled} onChange={refresh} />
             ))}
             {active.length === 0 && (
-              <div className="empty small">
-                <p className="t">No active links</p>
-                <p className="s">Create one above. It is copied for you, ready to paste into a chat.</p>
-              </div>
+              <div className="row muted">No active links. Create one above and it's copied for you, ready to paste into a chat.</div>
             )}
           </div>
           {archived.length > 0 && (
-            <div className="archived">
-              <button className="btn ghost mini" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+            <>
+              <button
+                className="btn quiet sm"
+                style={{ margin: '10px 0' }}
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived(!showArchived)}
+              >
                 {showArchived ? 'Hide' : 'Show'} old links ({archived.length})
               </button>
-              {showArchived &&
-                archived.map((l) => (
-                  <div key={l.token} className="droplink dead">
-                    <div className="dl-head">
-                      <span className="dl-name">{l.name || 'Unnamed link'}</span>
-                      <span className="dl-meta">{linkState(l)}</span>
+              {showArchived && (
+                <div className="list">
+                  {archived.map((l) => (
+                    <div key={l.token} className="link-item dead">
+                      <div className="inline">
+                        <span className="ellipsis">{l.name || 'Unnamed link'}</span>
+                        <span>{linkState(l)}</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
-            </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </>
       )}
-    </section>
+      </section>
+    </>
   );
 }
 
@@ -214,39 +225,37 @@ function LinkCard({ link: l, showPublic, onChange }: { link: DropLink; showPubli
   if (showPublic && l.publicUrl) urls.unshift(['Public', l.publicUrl]);
 
   return (
-    <div className="droplink">
-      <div className="dl-head">
-        <span className="dl-name">{l.name || 'Unnamed link'}</span>
-        <span className="dl-meta">
-          expires {fmtAge(l.expires)} · {l.maxUses > 0 ? `${l.uses} of ${l.maxUses} used` : `${l.uses} upload${l.uses === 1 ? '' : 's'}`}
+    <div className="link-item">
+      <div className="inline">
+        <strong className="ellipsis">{l.name || 'Unnamed link'}</strong>
+        <span className="note">
+          Expires {fmtAge(l.expires)} · {l.maxUses > 0 ? `${l.uses} of ${l.maxUses} used` : `${l.uses} upload${l.uses === 1 ? '' : 's'}`}
           {l.ratePerMin > 0 && ` · max ${l.ratePerMin}/min`}
         </span>
-        <button className="btn mini danger" onClick={revoke}>
+        <button className="btn sm quiet danger" onClick={revoke}>
           Revoke
         </button>
       </div>
       {urls.map(([label, url]) => (
-        <div key={label} className="dl-url-row">
-          <span className="dl-url-label">{label}</span>
-          <span className="dl-url">{url}</span>
-          <button className="dl-copy" aria-label={`Copy ${label.toLowerCase()} link`} onClick={() => copyText(url)}>
+        <div key={label} className="field">
+          <span>{label}</span>
+          <span className="url">{url}</span>
+          <button className="btn sm" aria-label={`Copy ${label.toLowerCase()} link`} onClick={() => copyText(url)}>
             Copy
           </button>
         </div>
       ))}
       <form
-        className="dl-url-row"
+        className="field"
         onSubmit={(e) => {
           e.preventDefault();
           saveRule();
         }}
       >
-        <label className="dl-url-label" htmlFor={'rule-' + l.token}>
-          Auto-save
-        </label>
+        <label htmlFor={'rule-' + l.token}>Auto-save</label>
         <input
           id={'rule-' + l.token}
-          className="dl-input"
+          className="input sm mono grow"
           type="text"
           placeholder="Folder for files from this link (off)"
           value={current}
@@ -255,7 +264,7 @@ function LinkCard({ link: l, showPublic, onChange }: { link: DropLink; showPubli
           autoComplete="off"
         />
         {current.trim() !== saved && (
-          <button className="dl-copy" type="submit">
+          <button className="btn sm" type="submit">
             Save
           </button>
         )}

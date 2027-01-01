@@ -9,12 +9,11 @@ export default function ConfirmModal() {
   return (
     <Modal
       title={c.title}
-      className="compact"
       onClose={closeConfirm}
       foot={
         <>
           <span className="spacer" />
-          <button className="btn ghost" data-autofocus onClick={closeConfirm}>
+          <button className="btn" data-autofocus onClick={closeConfirm}>
             Cancel
           </button>
           <button

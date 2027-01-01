@@ -382,8 +382,9 @@ func (s *server) handleDropPage(w http.ResponseWriter, r *http.Request) {
 	if ok, msg := s.drops.usable(token); !ok {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>Drop link</title>"+
-			"<body style='font-family:system-ui;background:#0b0e14;color:#e8ebf3;display:grid;place-items:center;height:100vh;margin:0'>"+
-			"<p style='font-size:15px'>%s</p></body>", htmlEscape(msg))
+			"<meta name=viewport content='width=device-width, initial-scale=1'>"+
+			"<body style='font:16px/1.5 system-ui,sans-serif;background:#f5f7f5;color:#16211b;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box'>"+
+			"<p style='max-width:40ch;text-align:center'>%s</p></body>", htmlEscape(msg))
 		return
 	}
 	l := s.drops.get(token)
@@ -702,28 +703,31 @@ const dropPageHTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Send a file</title>
 <style>
-:root{--bg:#0b0e14;--panel:#12161f;--panel2:#181e2c;--border:#232b3d;--text:#e8ebf3;--muted:#8a93a8;--accent:#5f6cff;--green:#34d399;--red:#f87171}
+:root{color-scheme:light;--text:#16211b;--muted:#56635b;--line:#d5dcd7;--brand:#1f6b4b;--red:#b3362a}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
-.card{width:100%;max-width:460px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:26px;text-align:center}
-h1{margin:0 0 6px;font-size:20px}
-.meta{color:var(--muted);font-size:13px;margin-bottom:22px}
-.drop{display:block;width:100%;border:1.5px dashed #2c3550;border-radius:12px;padding:36px 18px;background:none;color:inherit;font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
-.drop:focus-visible{outline:2px solid #8f99ff;outline-offset:2px}
-.drop:disabled{opacity:.5;cursor:default}
-.drop.over{border-color:var(--accent);background:rgba(95,108,255,.08)}
-.drop span{display:block;color:var(--muted)}
-.drop .t{color:var(--text);font-weight:600;margin-bottom:4px}
-#status{margin-top:18px;font-size:13.5px;min-height:22px}
-#status.ok{color:var(--green)}
+body{margin:0;background:#f5f7f5;color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:480px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:28px}
+.mark{display:block;width:40px;height:40px;margin-bottom:18px}
+h1{margin:0 0 4px;font-size:24px;line-height:1.25;letter-spacing:-.02em}
+.meta{color:var(--muted);font-size:14px;margin:0 0 22px;overflow-wrap:anywhere}
+.meta b{color:var(--text)}
+.drop{display:block;width:100%;font:inherit;color:inherit;background:#f5f7f5;border:1.5px dashed #9fb0a5;border-radius:10px;padding:40px 18px;cursor:pointer;transition:border-color .12s,background .12s}
+.drop:hover,.drop.over{border-color:var(--brand);background:#e9f2ed}
+.drop:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+.drop:disabled{opacity:.55;cursor:default}
+.drop span{display:block;color:var(--muted);font-size:14px}
+.drop .t{color:var(--text);font-size:16px;font-weight:600}
+#status{margin-top:16px;font-size:14px;min-height:22px;overflow-wrap:anywhere}
+#status.ok{color:var(--brand);font-weight:600}
 #status.err{color:var(--red)}
-.bar{height:6px;border-radius:99px;background:var(--panel2);overflow:hidden;margin-top:10px;display:none}
+.bar{height:6px;border-radius:3px;background:#e1e7e3;overflow:hidden;margin-top:16px;display:none}
 .bar.on{display:block}
-.bar .fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#8b5cf6);transition:width .15s}
+.bar .fill{height:100%;width:0;background:var(--brand);transition:width .15s}
 </style>
 </head>
 <body>
 <div class="card">
+  <svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#1d4a3a"/><g transform="translate(0,18)"><path d="M148 116 214 178 128 190ZM364 116 298 178 384 190Z" fill="#f3f2ea"/><circle cx="192" cy="240" r="88" fill="#f3f2ea"/><circle cx="320" cy="240" r="88" fill="#f3f2ea"/><circle cx="192" cy="240" r="36" fill="#10241c"/><circle cx="320" cy="240" r="36" fill="#10241c"/><path d="M234 302H278L256 346Z" fill="#f2b33d"/></g></svg>
   <h1>Send a file</h1>
   <p class="meta">__WHO__Expires <time id="expires" datetime="__EXPIRES__"></time></p>
   <button type="button" class="drop" id="drop">

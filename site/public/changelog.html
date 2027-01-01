@@ -9,8 +9,8 @@
 <meta name="description" content="Release notes for Owldrop, a native desktop app for Tailscale's Taildrop. Every fix, feature, and change, one page.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://owldrop.app/changelog">
-<meta name="theme-color" content="#090c13">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#173c30">
+<meta name="color-scheme" content="light">
 
 <!-- Open Graph -->
 <meta property="og:type" content="website">
@@ -35,28 +35,24 @@
 </head>
 <body>
 
-<div class="backdrop" aria-hidden="true"></div>
-
 <header>
-  <a class="brand" href="/" aria-label="Owldrop home">
-    <img src="/appicon.png" alt="" class="logo" width="38" height="38">
-    <div>
-      <h1>Owldrop</h1>
-      <p class="tag">a desktop app for Tailscale file sharing</p>
-    </div>
-  </a>
-  <div class="head-right">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Owldrop home">
+      <svg viewBox="100 110 312 260" aria-hidden="true"><g transform="translate(0,18)"><path d="M148 116 214 178 128 190ZM364 116 298 178 384 190Z" fill="#f3f2ea"/><circle cx="192" cy="240" r="88" fill="#f3f2ea"/><circle cx="320" cy="240" r="88" fill="#f3f2ea"/><circle cx="192" cy="240" r="36" fill="#173c30"/><circle cx="320" cy="240" r="36" fill="#173c30"/><path d="M234 302H278L256 346Z" fill="#f2b33d"/></g></svg>
+      Owldrop
+    </a>
     <nav class="nav" aria-label="Sections">
-      <a href="/">Home</a>
+      <a class="opt" href="/#features">Features</a>
       <a href="/#downloads">Download</a>
+      <a href="/changelog" aria-current="page">Changelog</a>
     </nav>
-    <span class="pill" id="version-pill">v0.6.2</span>
+    <span class="pill" id="version-pill"></span>
   </div>
 </header>
 
 <main>
-  <section class="changelog-page">
-    <h1 class="page-title">Changelog</h1>
+  <section class="page">
+    <h1>Changelog</h1>
     <p class="page-sub">Every fix, feature, and change in Owldrop — newest first. The same notes CI attaches to each GitHub release.</p>
 
     <div id="changelog" aria-live="polite">
@@ -66,7 +62,7 @@
 </main>
 
 <footer>
-  <div class="foot-inner">
+  <div class="wrap">
     <p>
       MIT licensed · independent project · not affiliated with or endorsed by
       <a href="https://tailscale.com" target="_blank" rel="noopener">Tailscale Inc.</a>
@@ -85,7 +81,7 @@
 (function () {
   // Version pill: read the public update manifest (same feed the app's
   // self-updater consumes, refreshed by CI on every release) so the site
-  // never shows a stale version. Falls back to the value baked at deploy.
+  // never shows a stale version. Empty until it loads.
   fetch('https://raw.githubusercontent.com/Rastavich/owldrop-install/main/updates/stable.json')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (m) {
@@ -93,7 +89,7 @@
         document.getElementById('version-pill').textContent = 'v' + m.version;
       }
     })
-    .catch(function () { /* keep the baked-in version */ });
+    .catch(function () { /* leave it empty */ });
 
   // Changelog: CI publishes CHANGELOG.md to the public install repo on every
   // release; this page renders it so the notes never live in two places.
@@ -113,6 +109,8 @@
     s = s.replace(/&lt;(https?:\/\/[^&]*)&gt;/g,
       '<a href="$1" target="_blank" rel="noopener">$1</a>');
     s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:]|$)/g, '$1<em>$2</em>');
     s = s.replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener">$1</a>');
     s = s.replace(/(^|[\s(\[])\#([0-9]+)/g,
@@ -123,21 +121,25 @@
   }
 
   function render(md) {
+    // The preamble above the first version is for maintainers.
+    md = md.slice(md.indexOf('\n## ') + 1);
     var out = [];
+    // Hard-wrapped source lines are joined before formatting, so markup that
+    // spans a line break still works.
     var item = null; // collected lines of the current list item (null = not in a list)
     var para = null; // collected lines of the current paragraph
     var inCode = false;
 
     function flushPara() {
       if (para !== null) {
-        out.push('<p>' + para.join(' ') + '</p>');
+        out.push('<p>' + inline(para.join(' ')) + '</p>');
         para = null;
       }
     }
 
     function closeList() {
       if (item !== null) {
-        out.push('<li>' + item.join('<br>') + '</li>');
+        out.push('<li>' + inline(item.join(' ')) + '</li>');
         out.push('</ul>');
         item = null;
       }
@@ -166,7 +168,7 @@
         // content before the next heading renders as a confusing empty stub.
         var last = out[out.length - 1];
         if (last && last.indexOf('<h2 class="cl-ver">') === 0) out.pop();
-        out.push('<h2 class="cl-ver">' + inline(tri.slice(3)) + '</h2>');
+        out.push('<h2 class="cl-ver">' + inline(tri.slice(3).replace(/^\[([^\]]+)\]/, '$1')) + '</h2>');
         continue;
       }
       if (tri.indexOf('### ') === 0) {
@@ -183,19 +185,19 @@
       }
       if (tri.indexOf('- ') === 0) {
         flushPara(); // close any preceding paragraph, but keep the list open
-        if (item !== null) out.push('<li>' + item.join('<br>') + '</li>');
+        if (item !== null) out.push('<li>' + inline(item.join(' ')) + '</li>');
         else out.push('<ul class="cl-list">');
-        item = [inline(tri.slice(2))];
+        item = [tri.slice(2)];
         continue;
       }
       if (item !== null) {
         // continuation of a hard-wrapped list item
-        item.push(inline(tri));
+        item.push(tri);
         continue;
       }
       // plain paragraph; hard-wrapped lines join into one <p>
       if (para === null) para = [];
-      para.push(inline(tri));
+      para.push(tri);
     }
     flushPara();
     closeList();

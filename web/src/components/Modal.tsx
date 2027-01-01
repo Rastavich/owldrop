@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import Icon from './Icon';
 
 // Shared dialog on the native <dialog>: the browser traps focus, makes the
 // page behind it inert and restores focus on close. Escape and a click on the
@@ -8,14 +9,12 @@ export default function Modal({
   title,
   onClose,
   locked = false,
-  className = '',
   foot,
   children,
 }: {
   title: string;
   onClose: () => void;
   locked?: boolean;
-  className?: string;
   foot: ReactNode;
   children: ReactNode;
 }) {
@@ -36,7 +35,7 @@ export default function Modal({
   return (
     <dialog
       ref={ref}
-      className={'modal ' + className}
+      className="modal"
       aria-label={title}
       onCancel={(e) => {
         // A file input inside the dialog bubbles its own cancel event.
@@ -56,9 +55,9 @@ export default function Modal({
       }}
     >
       <div className="modal-head">
-        <span className="modal-title">{title}</span>
-        <button className="btn x" onClick={onClose} disabled={locked} aria-label="Close">
-          ✕
+        <h2 className="ellipsis">{title}</h2>
+        <button className="btn quiet sm square" onClick={onClose} disabled={locked} aria-label="Close">
+          <Icon name="close" size={16} />
         </button>
       </div>
       <div className="modal-body">{children}</div>

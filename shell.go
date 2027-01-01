@@ -124,7 +124,7 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 		Height:           720,
 		MinWidth:         720,
 		MinHeight:        480,
-		BackgroundColour: application.NewRGB(11, 14, 20),
+		BackgroundColour: application.NewRGB(18, 21, 19), // --bg in web/src/styles.css
 		// Window/taskbar icon. Without this the plain `go build` used by
 		// the nix package never bakes an icon in (wails3 build does it via
 		// its asset pipeline); the embedded tray PNG serves both.

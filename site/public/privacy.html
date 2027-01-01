@@ -9,8 +9,8 @@
 <meta name="description" content="Owldrop's privacy policy and legal disclaimer: what the app and website collect, what they don't, and the fine print.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://owldrop.app/privacy">
-<meta name="theme-color" content="#090c13">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#173c30">
+<meta name="color-scheme" content="light">
 
 <!-- Open Graph -->
 <meta property="og:type" content="website">
@@ -35,28 +35,24 @@
 </head>
 <body>
 
-<div class="backdrop" aria-hidden="true"></div>
-
 <header>
-  <a class="brand" href="/" aria-label="Owldrop home">
-    <img src="/appicon.png" alt="" class="logo" width="38" height="38">
-    <div>
-      <h1>Owldrop</h1>
-      <p class="tag">a desktop app for Tailscale file sharing</p>
-    </div>
-  </a>
-  <div class="head-right">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Owldrop home">
+      <svg viewBox="100 110 312 260" aria-hidden="true"><g transform="translate(0,18)"><path d="M148 116 214 178 128 190ZM364 116 298 178 384 190Z" fill="#f3f2ea"/><circle cx="192" cy="240" r="88" fill="#f3f2ea"/><circle cx="320" cy="240" r="88" fill="#f3f2ea"/><circle cx="192" cy="240" r="36" fill="#173c30"/><circle cx="320" cy="240" r="36" fill="#173c30"/><path d="M234 302H278L256 346Z" fill="#f2b33d"/></g></svg>
+      Owldrop
+    </a>
     <nav class="nav" aria-label="Sections">
-      <a href="/">Home</a>
+      <a class="opt" href="/#features">Features</a>
       <a href="/#downloads">Download</a>
+      <a href="/changelog">Changelog</a>
     </nav>
-    <span class="pill" id="version-pill">v0.6.2</span>
+    <span class="pill" id="version-pill"></span>
   </div>
 </header>
 
 <main>
-  <section class="legal-page">
-    <h1 class="page-title">Privacy policy &amp; legal</h1>
+  <section class="page">
+    <h1>Privacy policy &amp; legal</h1>
     <p class="page-sub">Last updated <time datetime="2026-12-23">December 23, 2026</time>. In plain language: Owldrop is a peer-to-peer file tool — your files stay on your machines and your tailnet, and the only thing sent to us is a tiny, optional, anonymous usage count.</p>
 
     <h2>What Owldrop stores on your machine</h2>
@@ -123,7 +119,7 @@
 </main>
 
 <footer>
-  <div class="foot-inner">
+  <div class="wrap">
     <p>
       MIT licensed · independent project · not affiliated with or endorsed by
       <a href="https://tailscale.com" target="_blank" rel="noopener">Tailscale Inc.</a>
@@ -142,7 +138,7 @@
 (function () {
   // Version pill: read the public update manifest (same feed the app's
   // self-updater consumes, refreshed by CI on every release) so the site
-  // never shows a stale version. Falls back to the value baked at deploy.
+  // never shows a stale version. Empty until it loads.
   fetch('https://raw.githubusercontent.com/Rastavich/owldrop-install/main/updates/stable.json')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (m) {
@@ -150,7 +146,7 @@
         document.getElementById('version-pill').textContent = 'v' + m.version;
       }
     })
-    .catch(function () { /* keep the baked-in version */ });
+    .catch(function () { /* leave it empty */ });
 })();
 </script>
 </body>

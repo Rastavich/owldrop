@@ -6,16 +6,18 @@ import { errText } from '../utils';
 export default function QueryStatus({ query, what }: { query: UseQueryResult<unknown>; what: string }) {
   if (query.isError) {
     return (
-      <div className="row load-error" role="alert">
+      <div className="list load-error" role="alert">
+      <div className="row">
         <div className="meta">
           <div className="name">Couldn't load {what}</div>
           <div className="sub">{errText(query.error)}</div>
         </div>
         <div className="actions">
-          <button className="btn mini" disabled={query.isFetching} onClick={() => query.refetch()}>
+          <button className="btn sm" disabled={query.isFetching} onClick={() => query.refetch()}>
             Retry
           </button>
         </div>
+      </div>
       </div>
     );
   }

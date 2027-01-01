@@ -345,19 +345,20 @@ function statsPage(d: {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Owldrop stats</title>
 <style>
-  body { margin: 0; background: #090c13; color: #e8ebf3; font: 14px/1.6 system-ui, sans-serif; padding: 32px; }
-  h1 { font-size: 20px; }
-  h2 { font-size: 15px; margin: 28px 0 8px; color: #97a0b6; text-transform: uppercase; letter-spacing: 1px; }
+  @font-face { font-family: "Schibsted Grotesk"; font-weight: 400 900; src: url("/fonts/schibsted-grotesk-latin.woff2") format("woff2"); }
+  body { margin: 0 auto; max-width: 1080px; background: #fff; color: #16211b; font: 15px/1.6 "Schibsted Grotesk", system-ui, sans-serif; padding: 32px; }
+  h1 { font-size: 26px; letter-spacing: -.02em; }
+  h2 { font-size: 17px; margin: 36px 0 8px; }
   table { border-collapse: collapse; min-width: 360px; }
-  th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid #232b40; }
-  th { color: #97a0b6; font-weight: 600; }
-  .big { font-size: 26px; font-weight: 700; color: #6d7bff; }
+  th, td { text-align: left; padding: 7px 18px 7px 0; border-bottom: 1px solid #d5dcd7; }
+  th { color: #56635b; font-weight: 600; }
+  .big { font-size: 28px; font-weight: 700; color: #1f6b4b; }
   .funnel { display: flex; flex-wrap: wrap; gap: 28px; margin: 16px 0 8px; }
   .funnel div { min-width: 140px; }
-  .funnel .lbl { color: #97a0b6; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
-  .muted { color: #97a0b6; }
-  .muted a { color: #6d7bff; text-decoration: none; margin: 0 4px; }
-  .muted a.sel { color: #e8ebf3; font-weight: 700; }
+  .funnel .lbl { font-weight: 600; }
+  .muted { color: #56635b; }
+  .muted a { color: #1f6b4b; margin: 0 4px; }
+  .muted a.sel { color: #16211b; font-weight: 700; text-decoration: none; }
 </style></head><body>
 <h1>Owldrop — usage stats</h1>
 <p><span class="big">${esc(d.active)}</span> installs active in the last ${d.days} days · ${esc(d.installs)} ever seen (distinct anonymous install ids, dev builds excluded)</p>

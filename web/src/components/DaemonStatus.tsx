@@ -1,18 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { getTailscaleState } from '../api';
 
-// Tailnet connection pill. Reads the same /api/tailscale query as the
+// Tailnet connection status. Reads the same /api/tailscale query as the
 // ConnectBanner (shared cache, polled every few seconds), so it reflects
 // `tailscale down` / logged out — not just daemon reachability.
 const SHORT: Record<string, string> = {
-  NeedsLogin: 'not logged in',
-  NoState: 'not logged in',
-  NeedsMachineAuth: 'awaiting approval',
-  Stopped: 'tailscale stopped',
-  Starting: 'connecting…',
+  NeedsLogin: 'Not logged in',
+  NoState: 'Not logged in',
+  NeedsMachineAuth: 'Awaiting approval',
+  Stopped: 'Tailscale stopped',
+  Starting: 'Connecting…',
 };
 
-export default function DaemonPill() {
+export default function DaemonStatus() {
   const { data } = useQuery({
     queryKey: ['tailscale'],
     queryFn: getTailscaleState,
@@ -21,17 +21,17 @@ export default function DaemonPill() {
   });
 
   let cls = '';
-  let msg = 'checking tailscale…';
+  let msg = 'Checking Tailscale…';
   if (data?.connected) {
     cls = ' ok';
-    msg = 'connected to your tailnet';
+    msg = 'Tailnet connected';
   } else if (data) {
     cls = ' err';
-    msg = data.reachable ? SHORT[data.backendState] || 'not connected' : 'tailscaled unreachable';
+    msg = data.reachable ? SHORT[data.backendState] || 'Not connected' : 'Tailscale unreachable';
   }
 
   return (
-    <div className={'pill' + cls}>
+    <div className={'conn' + cls} role="status">
       <span className="dot" />
       <span>{msg}</span>
     </div>

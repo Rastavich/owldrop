@@ -1,4 +1,5 @@
 import { dismissToast, toastsStore, useStore } from '../store';
+import Icon from './Icon';
 
 export default function Toasts() {
   const toasts = useStore(toastsStore, (s) => s);
@@ -10,7 +11,7 @@ export default function Toasts() {
           {t.actions?.map((a) => (
             <button
               key={a.label}
-              className="toast-act"
+              className="btn sm"
               onClick={() => {
                 a.fn();
                 dismissToast(t.id);
@@ -19,8 +20,8 @@ export default function Toasts() {
               {a.label}
             </button>
           ))}
-          <button className="btn x" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
-            ✕
+          <button className="btn quiet sm square" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
+            <Icon name="close" size={15} />
           </button>
         </div>
       ))}

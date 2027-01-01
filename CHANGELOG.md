@@ -8,6 +8,22 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
+## [0.14.0]
+
+### Changed
+
+- **New look** — the app, its icon, the drop link page and owldrop.app share
+  one redesign: graphite and pine green instead of purple, with a typeface
+  that looks the same on every system. Colour now has a meaning: green is an
+  action or a success, gold is waiting for you, red is a failure.
+- **Light theme** — switch between light and dark from the sidebar, or follow
+  the system in Settings. Each device keeps its own choice.
+- **Sidebar navigation** — every page is one click away with its counts, and
+  the tailnet status stays in view. On a phone it becomes a tab bar.
+- **Pick devices without opening a menu** — the Send page lists your devices
+  with their connection, and shows who a dropped file goes to.
+- **The macOS disk image carries Owldrop's own icon and background.**
+
 ## [0.13.0]
 
 ### Changed

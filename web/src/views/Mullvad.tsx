@@ -5,6 +5,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { connectMullvad, disconnectMullvad, getMullvad, setMullvadLan } from '../api';
+import { SearchField, Switch } from '../components/Controls';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { toast } from '../store';
 import type { MullvadNode } from '../types';
@@ -61,18 +63,15 @@ export default function Mullvad() {
   const shown = grouped.reduce((n, g) => n + g.cities.reduce((m, [, servers]) => m + servers.length, 0), 0);
 
   return (
-    <section className="pane">
-      <div className="page-head">
-        <h2>Mullvad</h2>
-        <p className="muted">Send this machine's internet traffic through a Mullvad VPN server.</p>
-      </div>
+    <>
+      <PageHead title="Mullvad" sub="Send this machine's internet traffic through a Mullvad VPN server." />
 
       {!mv && <QueryStatus query={mvQuery} what="Mullvad servers" />}
-      {mv && !mv.reachable && <p className="muted">{mv.hint || 'tailscaled isn’t running.'}</p>}
+      {mv && !mv.reachable && <div className="panel muted">{mv.hint || 'tailscaled isn’t running.'}</div>}
       {mv?.reachable && (
         <>
-          <div className="card mullvad-status">
-            <span className={'pill ' + (mv.connected ? (mv.exitOnline ? 'ok' : 'err') : '')}>
+          <div className="panel exit-status">
+            <span className={'inline spacer ' + (mv.connected ? (mv.exitOnline ? 'ok' : 'err') : '')}>
               <span className="dot" />
               {mv.connected
                 ? mv.current
@@ -81,56 +80,45 @@ export default function Mullvad() {
                 : 'Not using an exit node'}
             </span>
             {mv.connected && (
-              <button className="btn ghost mini" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
+              <button className="btn sm" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
                 {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
               </button>
             )}
             <label className="check" title="Keep access to printers, file shares and other local devices while connected">
-              <input type="checkbox" checked={mv.allowLan} disabled={setLan.isPending} onChange={(e) => setLan.mutate(e.target.checked)} />
-              Keep local network access while connected
+              Keep local network access
+              <Switch label="Keep local network access while connected" checked={mv.allowLan} disabled={setLan.isPending} onChange={(on) => setLan.mutate(on)} />
             </label>
           </div>
 
           {mv.nodes.length === 0 ? (
-            <div className="empty small">
-              <p className="t">No Mullvad servers available</p>
-              <p className="s">They appear here once the Mullvad add-on is enabled for your tailnet in the Tailscale admin console.</p>
+            <div className="panel empty">
+              <h2>No Mullvad servers available</h2>
+              <p className="note">They appear here once the Mullvad add-on is enabled for your tailnet in the Tailscale admin console.</p>
             </div>
           ) : (
             <div className="toolbar">
-              <input
-                className="search"
-                type="search"
-                aria-label="Filter servers"
-                placeholder="Filter by country, city or server…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <span className="stats">
+              <SearchField placeholder="Filter by country, city or server" value={query} onChange={setQuery} />
+              <span className="muted">
                 {shown} server{shown === 1 ? '' : 's'} in {grouped.length} countr{grouped.length === 1 ? 'y' : 'ies'}
               </span>
             </div>
           )}
 
-          <div className="list">
-            {mv.nodes.length > 0 && shown === 0 && (
-              <div className="empty small">
-                <p className="t">No servers match “{query.trim()}”</p>
-              </div>
-            )}
-            {grouped.map(({ country, code, cities }) => (
-              <div key={country} className="mullvad-country">
-                <h3 className="mullvad-country-name">
-                  {country} ({code})
-                </h3>
+          {mv.nodes.length > 0 && shown === 0 && <div className="panel muted">No servers match “{query.trim()}”</div>}
+          {grouped.map(({ country, code, cities }) => (
+            <section key={country} className="country">
+              <h2>
+                {country} <span className="muted">{code}</span>
+              </h2>
+              <div className="list">
                 {cities.map(([city, servers]) => (
-                  <div key={city} className="row mullvad-city">
-                    <span className="mullvad-city-name">{city}</span>
-                    <div className="mullvad-servers">
+                  <div key={city} className="row city">
+                    <span className="name">{city}</span>
+                    <div className="servers">
                       {servers.map((n) => (
                         <button
                           key={n.id}
-                          className={'chip-btn' + (n.current ? ' active' : '')}
+                          className={'server' + (n.current ? ' current' : '')}
                           aria-pressed={n.current}
                           disabled={n.current || connect.isPending || (!n.online && !n.current)}
                           title={
@@ -149,10 +137,10 @@ export default function Mullvad() {
                   </div>
                 ))}
               </div>
-            ))}
-          </div>
+            </section>
+          ))}
         </>
       )}
-    </section>
+    </>
   );
 }

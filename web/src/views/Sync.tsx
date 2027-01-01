@@ -12,9 +12,11 @@ import {
   IS_SHELL,
   uploadSyncFile,
 } from '../api';
+import Icon from '../components/Icon';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { confirmDialog, toast } from '../store';
-import { chipClass, chipLabel, copyText, errText, fmtAge, fmtSize } from '../utils';
+import { copyText, errText, extLabel, fmtAge, fmtSize } from '../utils';
 import type { SyncItem } from '../types';
 
 // http(s) links in posted text become clickable in a browser. The desktop
@@ -77,17 +79,31 @@ export default function Sync() {
   };
 
   return (
-    <section className="pane">
-      <div className="page-head">
-        <h2>Sync</h2>
-        <p className="muted">A shared board: what you post shows up on every device that can open this app.</p>
-      </div>
+    <>
+      <PageHead title="Sync" sub="A shared board: what you post shows up on every device that can open this app.">
+        {items.length > 0 && (
+          <button
+            className="btn quiet danger"
+            disabled={clearAll.isPending}
+            onClick={() =>
+              confirmDialog(
+                'Clear the board?',
+                `This removes ${items.length === 1 ? 'the item' : `all ${items.length} items`} for every device.`,
+                'Clear all',
+                () => clearAll.mutate(),
+              )
+            }
+          >
+            Clear all
+          </button>
+        )}
+      </PageHead>
 
-      <div className="card">
+      <div className="panel stack compose">
         <textarea
-          className="sync-input"
+          className="input"
           aria-label="Text to post"
-          placeholder="Paste text, a link, a code snippet…"
+          placeholder="Paste text, a link, or a code snippet"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -98,15 +114,17 @@ export default function Sync() {
           }}
           rows={3}
         />
-        <div className="field-row">
-          <button className="btn" disabled={!text.trim() || postText.isPending} onClick={post}>
+        <div className="inline">
+          <button className="btn primary" disabled={!text.trim() || postText.isPending} onClick={post}>
             Post
           </button>
-          <button className="btn ghost" disabled={uploadFile.isPending} onClick={() => fileRef.current?.click()}>
+          <button className="btn" disabled={uploadFile.isPending} onClick={() => fileRef.current?.click()}>
             {uploadFile.isPending ? 'Uploading…' : 'Upload file…'}
           </button>
-          <span className="hint keys">
-            <kbd>Ctrl</kbd> <kbd>Enter</kbd> to post
+          <span className="keys inline-keys">
+            <span>
+              <kbd>Ctrl</kbd> <kbd>Enter</kbd> to post
+            </span>
           </span>
           <input
             ref={fileRef}
@@ -118,40 +136,23 @@ export default function Sync() {
               e.target.value = '';
             }}
           />
-          <span className="spacer" />
-          {items.length > 0 && (
-            <button
-              className="btn mini danger"
-              disabled={clearAll.isPending}
-              onClick={() =>
-                confirmDialog(
-                  'Clear the board?',
-                  `This removes ${items.length === 1 ? 'the item' : `all ${items.length} items`} for every device.`,
-                  'Clear all',
-                  () => clearAll.mutate(),
-                )
-              }
-            >
-              Clear all
-            </button>
-          )}
         </div>
       </div>
 
       {!syncQuery.data ? (
         <QueryStatus query={syncQuery} what="the board" />
       ) : items.length === 0 ? (
-        <div className="empty small">
-          <p className="t">Nothing on the board yet</p>
-          <p className="s">Post a link from your laptop and pick it up on your phone, or the other way around.</p>
+        <div className="panel empty">
+          <h2>Nothing on the board yet</h2>
+          <p className="note">Post a link from your laptop and pick it up on your phone, or the other way around.</p>
         </div>
       ) : (
         <div className="list">
           {items.map((it) => (
             <div key={it.id} className="row">
-              {it.kind === 'file' && <div className={'chip ' + chipClass(it.name ?? '')}>{chipLabel(it.name ?? '')}</div>}
+              {it.kind === 'file' && <div className="ext">{extLabel(it.name ?? '')}</div>}
               <div className="meta">
-                {it.kind === 'text' ? <pre className="sync-pre">{linkify(it.text ?? '')}</pre> : <div className="name">{it.name}</div>}
+                {it.kind === 'text' ? <pre className="pre">{linkify(it.text ?? '')}</pre> : <div className="name">{it.name}</div>}
                 <div className="sub">
                   {it.kind === 'file' && fmtSize(it.size ?? 0) + ' · '}
                   <span title={new Date(it.createdAt).toLocaleString()}>{fmtAge(it.createdAt)}</span>
@@ -159,22 +160,22 @@ export default function Sync() {
               </div>
               <div className="actions">
                 {it.kind === 'text' ? (
-                  <button className="btn mini" onClick={() => copyText(it.text ?? '')}>
+                  <button className="btn sm" onClick={() => copyText(it.text ?? '')}>
                     Copy
                   </button>
                 ) : (
-                  <button className="btn mini" onClick={() => download(it)}>
+                  <button className="btn sm" onClick={() => download(it)}>
                     Download
                   </button>
                 )}
-                <button className="btn x" onClick={() => remove.mutate(it.id)} aria-label="Remove from the board" title="Remove">
-                  ✕
+                <button className="btn sm quiet square danger" onClick={() => remove.mutate(it.id)} aria-label="Remove from the board" title="Remove">
+                  <Icon name="close" size={15} />
                 </button>
               </div>
             </div>
           ))}
         </div>
       )}
-    </section>
+    </>
   );
 }

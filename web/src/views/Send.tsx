@@ -10,10 +10,12 @@ import {
   shareTailcatPending,
 } from '../api';
 import TailcatPanel, { shareLink } from '../components/TailcatPanel';
+import { Progress } from '../components/Controls';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { sendFileToDevices } from '../transfers';
 import { removeSending, toast, transfersStore, useStore } from '../store';
-import { chipClass, chipLabel, copyText, errText, fmtSize, isMobileOS, isTaggedTaildropBlock, pct, receiveHint, stamp } from '../utils';
+import { copyText, errText, extLabel, fmtSize, isMobileOS, isTaggedTaildropBlock, receiveHint, stamp } from '../utils';
 import type { Device, SendTarget } from '../types';
 
 const NO_DEVICES: Device[] = [];
@@ -25,7 +27,6 @@ export default function Send() {
   const { data: pending = [] } = useQuery({ queryKey: ['share'], queryFn: getSharePending });
   const { sending } = useStore(transfersStore, (s) => s);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [popoverOpen, setPopoverOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [tailcatTtl, setTailcatTtl] = useState(60);
@@ -56,26 +57,10 @@ export default function Send() {
     .map((id) => byId.get(id))
     .filter((d): d is Device => !!d && d.taildrop === 'available')
     .map((d) => ({ id: d.id, name: d.name, os: d.os }));
-  const pickerLabel = targets.length
-    ? targets.map((t) => t.name).join(', ') + (targets.length > 1 ? ` (${targets.length})` : '')
-    : 'Choose devices…';
-
-  // Close the popover on outside clicks and Escape.
-  useEffect(() => {
-    if (!popoverOpen) return;
-    const onDoc = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest('.picker-wrap')) setPopoverOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPopoverOpen(false);
-    };
-    document.addEventListener('click', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('click', onDoc);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [popoverOpen]);
+  const targetLabel = targets.length > 2 ? `${targets.length} devices` : targets.map((t) => t.name).join(' and ');
+  // Devices you can send to first, online before offline.
+  const rank = (d: Device) => (d.taildrop === 'available' ? 0 : 2) + (d.online ? 0 : 1);
+  const sorted = [...devices].sort((a, b) => rank(a) - rank(b));
 
   const handleFiles = (list: FileList | File[]) => {
     for (const f of Array.from(list)) sendFileToDevices(f, targets);
@@ -186,104 +171,48 @@ export default function Send() {
   };
 
   return (
-    <section className="pane">
-      <div className="toolbar">
-        <div className="dir-field picker-wrap">
-          <span id="send-to">Send to</span>
-          <button
-            className="picker-btn"
-            aria-labelledby="send-to send-to-value"
-            aria-expanded={popoverOpen}
-            disabled={!devicesQuery.data}
-            onClick={() => setPopoverOpen((v) => !v)}
-          >
-            <span id="send-to-value">{pickerLabel}</span>
-          </button>
-          {popoverOpen && (
-            <div className="popover">
-              <div className="popover-list">
-                {devices.length === 0 && <p className="dir-note">No other devices on your tailnet yet.</p>}
-                {devices.map((d) => {
-                  const usable = d.taildrop === 'available';
-                  const taggedPeer = isTaggedTaildropBlock(d.taildrop);
-                  return (
-                    <label
-                      key={d.id}
-                      className={'popover-item' + (usable ? '' : taggedPeer ? ' tagged' : ' disabled')}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={usable && selected.has(d.id)}
-                        disabled={!usable}
-                        onChange={(e) => toggleDevice(d.id, e.target.checked)}
-                      />
-                      <span className="pv-name">
-                        {d.name}
-                        <span className="muted">
-                          {d.os ? ' · ' + d.os : ''}
-                          {!d.online ? ' · offline' : usable || taggedPeer ? '' : ' · ' + d.taildrop}
-                        </span>
-                        {taggedPeer && (
-                          <span className="tagged-hint">
-                            Tagged or owned by someone else, so Tailscale won't Taildrop to it. To send it files, run
-                            Owldrop on it and use a drop link created there.
-                          </span>
-                        )}
-                      </span>
-                      {usable && d.online && d.curAddr && (
-                        <span className="badge transport" title="Direct connection: full speed">
-                          direct
-                        </span>
-                      )}
-                      {usable && d.online && !d.curAddr && d.relay && (
-                        <span className="badge transport relay" title={`Relayed through Tailscale's ${d.relay} server: may be slower`}>
-                          relay {d.relay}
-                        </span>
-                      )}
-                    </label>
-                  );
-                })}
-              </div>
-              <div className="popover-foot">
-                <button
-                  className="btn ghost mini"
-                  onClick={() => {
-                    setSelected(new Set(devices.filter((d) => d.taildrop === 'available' && d.online).map((d) => d.id)));
-                  }}
-                >
-                  All online
-                </button>
-                <button className="btn ghost mini" onClick={() => setSelected(new Set())}>
-                  Clear
-                </button>
-                <span className="spacer" />
-                <button className="btn mini primary" onClick={() => setPopoverOpen(false)}>
-                  Done
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-        <button className="btn ghost" disabled={devicesQuery.isFetching} onClick={() => devicesQuery.refetch()}>
-          {devicesQuery.isFetching ? 'Refreshing…' : 'Refresh'}
+    <>
+      <PageHead title="Send" sub="Pick one or more devices, then drop files or press Ctrl+V.">
+        <button className="btn quiet" disabled={devicesQuery.isFetching} onClick={() => devicesQuery.refetch()}>
+          {devicesQuery.isFetching ? 'Refreshing' : 'Refresh'}
         </button>
-      </div>
-      {!devicesQuery.data && <QueryStatus query={devicesQuery} what="your devices" />}
+        <button className="btn" disabled={!targets.length} onClick={() => setSelected(new Set())}>
+          Clear
+        </button>
+        <button
+          className="btn"
+          disabled={!devicesQuery.data}
+          onClick={() => {
+            setSelected(new Set(devices.filter((d) => d.taildrop === 'available' && d.online).map((d) => d.id)));
+          }}
+        >
+          All online
+        </button>
+      </PageHead>
 
       {pending.length > 0 && (
-        <div className="share-banner">
-          <p className="t">Shared from the OS — pick a device and send</p>
+        <div className="panel stack attention">
+          <div className="inline">
+            <strong className="ellipsis">Ready to send. Pick a device below.</strong>
+            <button
+              className="btn quiet sm"
+              disabled={shareBusy}
+              onClick={() => clearSharePending().then(() => qc.invalidateQueries({ queryKey: ['share'] }))}
+            >
+              Dismiss
+            </button>
+          </div>
           {pending.map((f) => (
-            <div key={f.id} className="share-row">
-              <span className="name">
+            <div key={f.id} className="inline">
+              <span className="ellipsis">
                 {f.name} · {fmtSize(f.size)}
               </span>
-              <button className="btn mini" disabled={shareBusy} onClick={() => sendPending(f.id)}>
+              <button className="btn sm primary" disabled={shareBusy} onClick={() => sendPending(f.id)}>
                 Send
               </button>
               {tailcat?.installed && (
                 <button
-                  className="btn mini"
+                  className="btn sm"
                   disabled={shareBusy}
                   onClick={() => sendPendingTailcat(f.id)}
                   title="Share with someone outside your tailnet (see Send to anyone below)"
@@ -293,16 +222,26 @@ export default function Send() {
               )}
             </div>
           ))}
-          <button className="btn ghost mini" disabled={shareBusy} onClick={() => clearSharePending().then(() => qc.invalidateQueries({ queryKey: ['share'] }))}>
-            Dismiss
-          </button>
+        </div>
+      )}
+
+      {!devicesQuery.data ? (
+        <QueryStatus query={devicesQuery} what="your devices" />
+      ) : devices.length === 0 ? (
+        <div className="panel muted">No other devices on your tailnet yet.</div>
+      ) : (
+        <div className="devices" role="group" aria-label="Send to">
+          {sorted.map((d) => (
+            <DeviceOption key={d.id} device={d} checked={selected.has(d.id)} onChange={(on) => toggleDevice(d.id, on)} />
+          ))}
         </div>
       )}
 
       {tagged.length > 0 && (
-        <p className="note">
-          Tailscale can't send to {tagged.length === 1 ? tagged[0].name : tagged.length + ' of your devices'} directly. To get
-          files from there,{' '}
+        <p className="note" style={{ marginTop: 10 }}>
+          Tailscale can't send to {tagged.length === 1 ? tagged[0].name : tagged.length + ' of your devices'} directly,
+          because of a tag or a different owner. To send files there, run Owldrop on that machine and use a drop link created
+          on it. To get files from there,{' '}
           <button className="linkbtn" onClick={copyBoxDropLink}>
             copy a drop link to this machine
           </button>
@@ -326,21 +265,12 @@ export default function Send() {
           if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
         }}
       >
-        <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <path
-            d="M14 36a9.5 9.5 0 1 1 1.4-18.9A12 12 0 0 1 39 19a9 9 0 0 1-2 17H14z"
-            stroke="#8a93a8"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-          <path d="M24 30.5v-11m0 0-4.2 4.2M24 19.5l4.2 4.2" stroke="#8a93a8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <p className="t">Drop files here to send them</p>
-        <div className="drop-actions">
-          <button className="btn" onClick={() => fileRef.current?.click()}>
+        <h2>{targets.length ? `Drop files to send to ${targetLabel}` : 'Choose a device above first'}</h2>
+        <div className="row-actions">
+          <button className="btn primary" disabled={!targets.length} onClick={() => fileRef.current?.click()}>
             Choose files…
           </button>
-          <button className="btn ghost" onClick={pasteButton} title="Send an image or text from the clipboard (Ctrl+V)">
+          <button className="btn" disabled={!targets.length} onClick={pasteButton} title="Send an image or text from the clipboard (Ctrl+V)">
             Paste clipboard
           </button>
           <input
@@ -354,29 +284,26 @@ export default function Send() {
             }}
           />
         </div>
-        <p className="sub">
-          {targets.length ? `They go to ${targets.map((t) => t.name).join(', ')} right away.` : 'Choose a device above first.'}
-        </p>
       </div>
 
       {sending.size > 0 && (
-        <div className="list sends">
+        <div className="list" style={{ marginTop: 14 }}>
           {[...sending.entries()].map(([id, st]) => {
             const dev = st.peerName || byId.get(st.peer)?.name || 'device';
             return (
               <div key={id} className="row">
-                <div className={'chip ' + chipClass(st.name)}>{chipLabel(st.name)}</div>
+                <div className="ext">{extLabel(st.name)}</div>
                 <div className="meta">
                   <div className="name">{st.name}</div>
                   {st.err ? (
-                    <div className="sub" style={{ color: 'var(--red)' }}>
+                    <div className="note err">
                       Not sent to {dev}: {st.err}
                     </div>
                   ) : (
                     st.done && (
                       <>
-                        <div className="sub" style={{ color: 'var(--green)' }}>
-                          ✓ {isMobileOS(byId.get(st.peer)?.os) ? 'Delivered' : 'Sent'} to {dev}
+                        <div className="note ok">
+                          {isMobileOS(byId.get(st.peer)?.os) ? 'Delivered' : 'Sent'} to {dev}
                         </div>
                         {receiveHint(byId.get(st.peer)?.os) && (
                           <div className="sub">{receiveHint(byId.get(st.peer)?.os)}</div>
@@ -385,21 +312,10 @@ export default function Send() {
                     )
                   )}
                 </div>
-                {!st.done && !st.err && (
-                  <div className="bar">
-                    <div className="track">
-                      <div className="fill" style={{ width: pct(st.sent, st.size) + '%' }} />
-                    </div>
-                    <div className="lbl">
-                      {st.size > 0
-                        ? `sending to ${dev}… ${fmtSize(st.sent)} / ${fmtSize(st.size)} (${pct(st.sent, st.size)}%)`
-                        : `sending to ${dev}… ${fmtSize(st.sent)}`}
-                    </div>
-                  </div>
-                )}
+                {!st.done && !st.err && <Progress verb={'Sending to ' + dev} done={st.sent} total={st.size} />}
                 {st.err && (
                   <div className="actions">
-                    <button className="btn mini" onClick={() => removeSending(id)}>
+                    <button className="btn sm" onClick={() => removeSending(id)}>
                       Dismiss
                     </button>
                   </div>
@@ -411,7 +327,31 @@ export default function Send() {
       )}
 
       <TailcatPanel ttl={tailcatTtl} setTtl={setTailcatTtl} />
-    </section>
+    </>
+  );
+}
+
+function DeviceOption({ device: d, checked, onChange }: { device: Device; checked: boolean; onChange: (on: boolean) => void }) {
+  const usable = d.taildrop === 'available';
+  let state = 'online';
+  let hint: string | undefined;
+  if (!usable) state = isTaggedTaildropBlock(d.taildrop) ? "can't receive" : d.taildrop;
+  else if (!d.online) state = 'offline';
+  else if (d.curAddr) {
+    state = 'direct';
+    hint = 'Direct connection: full speed';
+  } else if (d.relay) {
+    state = 'relay ' + d.relay;
+    hint = `Relayed through Tailscale's ${d.relay} server: may be slower`;
+  }
+  return (
+    <label className={'device' + (usable && checked ? ' on' : '') + (usable ? '' : ' off')} title={hint}>
+      <input type="checkbox" checked={usable && checked} disabled={!usable} onChange={(e) => onChange(e.target.checked)} />
+      <span className="device-text">
+        <span className="name">{d.name}</span>
+        <span className="sub">{[d.os, state].filter(Boolean).join(' · ')}</span>
+      </span>
+    </label>
   );
 }
 

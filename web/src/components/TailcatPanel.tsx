@@ -57,29 +57,30 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
   };
 
   return (
-    <div className="tc-panel">
-      <div className="tc-head">
-        <div>
-          <p className="t">Send to anyone</p>
-          <p className="sub">
+    <section className="group">
+      <div className="group-head">
+        <h2>Send to anyone</h2>
+      </div>
+      <div className="panel stack">
+          <p className="note">
             For people who aren't on your tailnet. Uses{' '}
             <ExternalLink href={INSTALL_URL}>tailcat</ExternalLink>{' '}
             (Tailscale's encrypted peer-to-peer tunnel, no account needed). Send the recipient the link: it opens in
             their Owldrop, or shows them the one tailcat command to run.
           </p>
-        </div>
         {data.installed && (
-          <div className="tc-actions">
-            <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label="Stop sharing after" title="The share stops after this">
+          <div className="inline">
+            <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? 'Starting…' : 'Share files…'}
+            </button>
+            <span className="muted">for</span>
+            <select className="select" value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label="Stop sharing after" title="The share stops after this">
               {TAILCAT_TTLS.map((t) => (
                 <option key={t.minutes} value={t.minutes}>
                   {t.label}
                 </option>
               ))}
             </select>
-            <button className="btn mini primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-              {busy ? 'Starting…' : 'Share files…'}
-            </button>
             <input
               ref={fileRef}
               type="file"
@@ -93,10 +94,9 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
             />
           </div>
         )}
-      </div>
 
       {!data.installed && (
-        <p className="sub">
+        <p className="note">
           tailcat isn't installed on this machine.{' '}
           <ExternalLink href={INSTALL_URL}>Install it</ExternalLink>
           , then come back. No restart needed.
@@ -108,7 +108,7 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
       ))}
 
       {data.shares.length > 0 && (
-        <p className="tc-note">
+        <p className="note">
           Anyone with the link or address can download these files until the share stops. Send it privately. Recipients
           without Owldrop need tailcat:{' '}
           <button className="linkbtn" onClick={() => copyText(INSTALL_URL)}>
@@ -116,7 +116,8 @@ export default function TailcatPanel({ ttl, setTtl }: { ttl: number; setTtl: (m:
           </button>
         </p>
       )}
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -125,26 +126,26 @@ function ShareRow({ sh, onStop }: { sh: TailcatShare; onStop: () => void }) {
   const title = sh.files.length === 1 ? sh.files[0].name : `${sh.files.length} files (${sh.folder})`;
   return (
     <div className="tc-share">
-      <div className="tc-share-head">
-        <span className="name" title={sh.files.map((f) => f.name).join('\n')}>
+      <div className="inline">
+        <span className="ellipsis" title={sh.files.map((f) => f.name).join('\n')}>
           {title} · {fmtSize(total)}
         </span>
-        <span className="hint">{expiresIn(sh.expiresAt)}</span>
+        <span className="note">{expiresIn(sh.expiresAt)}</span>
         <button
-          className="btn mini primary"
+          className="btn sm primary"
           onClick={() => copyText(shareLink(sh))}
           title="Opens in the recipient's Owldrop, or shows them the tailcat command. The address stays in the link's #fragment, which never reaches owldrop.app."
         >
           Copy link
         </button>
-        <button className="btn mini" onClick={() => copyText(sh.command)} title="For recipients using the tailcat CLI">
+        <button className="btn sm" onClick={() => copyText(sh.command)} title="For recipients using the tailcat CLI">
           Copy command
         </button>
-        <button className="btn mini" onClick={onStop}>
+        <button className="btn sm quiet danger" onClick={onStop}>
           Stop
         </button>
       </div>
-      <code className="tc-cmd" title="Run this on the receiving machine">
+      <code className="cmd" title="Run this on the receiving machine">
         {sh.command}
       </code>
     </div>

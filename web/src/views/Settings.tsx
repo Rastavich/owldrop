@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   checkUpdate,
   getConfig,
@@ -14,9 +14,12 @@ import {
   setServe,
   testNtfy,
 } from '../api';
+import { Segmented, Setting, Switch } from '../components/Controls';
 import ExternalLink from '../components/ExternalLink';
+import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { confirmDialog, openDirPicker, toast } from '../store';
+import { setTheme, useThemeChoice } from '../theme';
 import type { AppConfig, Device } from '../types';
 import { DOWNLOAD_URL, installInPlace } from '../updates';
 import { copyText, errText } from '../utils';
@@ -30,6 +33,7 @@ export default function Settings() {
   const { data: serve } = useQuery({ queryKey: ['serve'], queryFn: getServe });
   // Includes hidden devices (each flagged) so the visibility list can unhide.
   const devicesQuery = useQuery({ queryKey: ['devices-all'], queryFn: getDevicesAll });
+  const themeChoice = useThemeChoice();
   const [devicesBusy, setDevicesBusy] = useState<string | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [ntfyBusy, setNtfyBusy] = useState(false);
@@ -152,53 +156,58 @@ export default function Settings() {
 
   if (!config) {
     return (
-      <section className="pane">
+      <>
+        <PageHead title="Settings" />
         <QueryStatus query={configQuery} what="settings" />
-      </section>
+      </>
     );
   }
 
   const mcpOn = mcp?.enabled ?? !!config.mcpEnabled;
   const mcpUrl = mcp?.url ?? config.mcpUrl ?? '';
   const domainsText = (config.trustedDomains ?? []).join('\n');
-  const toggle = (key: 'notifyArrival' | 'notifySave' | 'notifySend' | 'notifyError' | 'autoSave' | 'telemetry', label: string) => (
-    <label className="check">
-      <input type="checkbox" checked={config[key]} onChange={(e) => patch({ [key]: e.target.checked })} />
-      {label}
-    </label>
+  const toggle = (
+    key: 'notifyArrival' | 'notifySave' | 'notifySend' | 'notifyError' | 'autoSave' | 'telemetry',
+    title: string,
+    desc?: ReactNode,
+  ) => (
+    <Setting title={title} control={<Switch label={title} checked={config[key]} onChange={(on) => patch({ [key]: on })} />}>
+      {desc}
+    </Setting>
   );
 
   return (
-    <section className="pane settings">
-      <div className="settings-cols">
-        <div className="set-card">
-          <h3>Saving files</h3>
-          <div className="field-row">
-            <span className="path-value">{config.saveDir}</span>
-            <button className="btn ghost mini" onClick={() => openDirPicker(null)}>
-              Change…
+    <>
+      <PageHead title="Settings" />
+
+      <Group title="Saving files">
+        <Setting
+          title="Save folder"
+          control={
+            <button className="btn" onClick={() => openDirPicker(null)}>
+              Change&hellip;
             </button>
-          </div>
-          {toggle('autoSave', 'Save incoming files here automatically')}
-        </div>
+          }
+        >
+          <code>{config.saveDir}</code>
+        </Setting>
+        {toggle('autoSave', 'Auto-save', 'Save incoming files to this folder as soon as they arrive.')}
+      </Group>
 
-        <div className="set-card">
-          <h3>Notifications</h3>
-          {toggle('notifyArrival', 'A file arrives')}
-          {toggle('notifySave', 'A save finishes')}
-          {toggle('notifySend', 'A send finishes')}
-          {toggle('notifyError', 'Something goes wrong')}
-        </div>
-
-        <div className="set-card">
-          <h3>Phone notifications</h3>
-          <p className="sub2">
-            Get a push on your phone when you send it a file. Install the free <b>ntfy</b> app and subscribe to the topic you
-            enter here. Pick a name nobody would guess: anyone who knows it can read the notifications.
-          </p>
-          <div className="field-row">
+      <Group title="Notifications">
+        {toggle('notifyArrival', 'A file arrives')}
+        {toggle('notifySave', 'A save finishes')}
+        {toggle('notifySend', 'A send finishes')}
+        {toggle('notifyError', 'Something goes wrong')}
+        <Setting title="Push to your phone">
+          Get a push on your phone when you send it a file. Install the free <b>ntfy</b> app and subscribe to the topic you
+          enter here. Pick a name nobody would guess: anyone who knows it can read the notifications. Sent through{' '}
+          <code>{config.ntfyServer || 'https://ntfy.sh'}</code>.
+        </Setting>
+        <div className="setting-body">
+          <div className="inline">
             <input
-              className="search"
+              className="input mono grow"
               type="text"
               aria-label="ntfy topic"
               placeholder="e.g. owldrop-mine-x9k2"
@@ -216,29 +225,121 @@ export default function Settings() {
             />
             {config.ntfyTopic && (
               <>
-                <button className="btn ghost" disabled={ntfyBusy} onClick={sendNtfyTest}>
-                  {ntfyBusy ? 'Sending…' : 'Test'}
+                <button className="btn" disabled={ntfyBusy} onClick={sendNtfyTest}>
+                  {ntfyBusy ? 'Sending' : 'Test'}
                 </button>
-                <button className="btn ghost" onClick={() => patch({ ntfyTopic: '' }, 'Phone notifications off')}>
+                <button className="btn quiet" onClick={() => patch({ ntfyTopic: '' }, 'Phone notifications off')}>
                   Turn off
                 </button>
               </>
             )}
           </div>
-          <p className="sub2">
-            Sent through <code>{config.ntfyServer || 'https://ntfy.sh'}</code>.
-          </p>
         </div>
+      </Group>
 
-        <div className="set-card">
-          <h3>Devices on the Send tab</h3>
-          <p className="sub2">Uncheck a device to leave it out of the Send tab and the tray menu. It can still send files to you.</p>
+      <Group title="Open from other devices">
+        <Setting
+          title="HTTPS on my tailnet"
+          control={
+            <Switch label="HTTPS on my tailnet" checked={!!serve?.enabled} disabled={!serve || serveBusy} onChange={toggleServe} />
+          }
+        >
+          A secure https:// address only your tailnet can reach. Uses Tailscale Serve and needs MagicDNS.
+        </Setting>
+        {serve?.enabled && serve.url && (
+          <div className="setting-body">
+            <CopyValue value={serve.url} />
+          </div>
+        )}
+        <Setting
+          title="LAN mode"
+          control={
+            <Switch
+              label="LAN mode: any device on my network"
+              checked={config.lan}
+              onChange={(on) => patch({ lan: on }, 'Applying LAN mode — reload the page if it disconnects')}
+            />
+          }
+        >
+          Any device on my network can open the app.
+          <div className="note warn">
+            <b>Only on networks you trust.</b> LAN mode listens on every network interface. Any device that can reach this
+            machine, including others on public Wi-Fi, can open the app, save or open files, and change Tailscale settings.
+          </div>
+        </Setting>
+        {config.lan && (
+          <div className="setting-body">
+            {(config.lanUrls ?? (config.lanUrl ? [config.lanUrl] : [])).map((u) => (
+              <CopyValue key={u} value={u} />
+            ))}
+          </div>
+        )}
+        <Setting
+          title="Agent access (MCP)"
+          control={<Switch label="Agent access (MCP)" checked={mcpOn} disabled={mcpBusy} onChange={toggleMcp} />}
+        >
+          Let AI agents on my tailnet send and receive files.
+        </Setting>
+        {mcpOn && (
+          <div className="setting-body">
+            <CopyValue label="URL" value={mcpUrl} />
+            {mcp?.token && <CopyValue label="Token" value={mcp.token} secret />}
+            <div>
+              <button
+                className="btn sm"
+                disabled={mcpBusy}
+                onClick={() =>
+                  confirmDialog(
+                    'Replace the agent token?',
+                    'Agents using the current token lose access until you give them the new one.',
+                    'Replace token',
+                    rotateMcpToken,
+                  )
+                }
+              >
+                Replace token&hellip;
+              </button>
+            </div>
+          </div>
+        )}
+        <Setting title="Reverse proxy domains">
+          Only needed if you serve Owldrop through your own proxy. List its hostnames, one per line; subdomains are included.
+          Every page on a listed domain gets the same trust as this app.
+        </Setting>
+        <div className="setting-body">
+          <textarea
+            className="input mono"
+            rows={2}
+            aria-label="Trusted domains"
+            spellCheck={false}
+            placeholder="drop.example.com"
+            value={domainsEdit ?? domainsText}
+            onChange={(e) => setDomainsEdit(e.target.value)}
+          />
+          {domainsEdit !== null && domainsEdit !== domainsText && (
+            <div className="inline">
+              <button className="btn primary" onClick={saveDomains}>
+                Save domains
+              </button>
+              <button className="btn" onClick={() => setDomainsEdit(null)}>
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </Group>
+
+      <Group title="Devices on the Send page">
+        <Setting title="Show these devices">
+          Uncheck a device to leave it out of Send and the tray menu. It can still send files to you.
+        </Setting>
+        <div className="setting-body">
           {!devicesQuery.data ? (
             <QueryStatus query={devicesQuery} what="devices" />
           ) : devicesQuery.data.length === 0 ? (
-            <p className="sub2">No other devices on your tailnet yet.</p>
+            <p className="note">No other devices on your tailnet yet.</p>
           ) : (
-            <div className="device-vis-list">
+            <div className="device-vis">
               {devicesQuery.data.map((d) => (
                 <label key={d.id} className="check">
                   <input
@@ -247,30 +348,46 @@ export default function Settings() {
                     disabled={devicesBusy === d.id}
                     onChange={(e) => toggleHidden(d, !e.target.checked)}
                   />
-                  <span>
-                    {d.name}
-                    {d.os ? ` · ${d.os}` : ''}
+                  <span className="ellipsis">
+                    {d.name} {d.os && <span className="muted">{d.os}</span>}
                   </span>
                 </label>
               ))}
             </div>
           )}
         </div>
+      </Group>
 
-        <div className="set-card">
-          <h3>Keyboard</h3>
-          <p className="sub2 keylist">
-            <span><kbd>j</kbd> <kbd>k</kbd> select</span>
-            <span><kbd>s</kbd> save</span>
-            <span><kbd>d</kbd> delete</span>
-            <span><kbd>/</kbd> filter</span>
-            <span><kbd>Ctrl</kbd> <kbd>V</kbd> on Send: send the clipboard</span>
-          </p>
-          <label className="field">
-            <span>Show Owldrop from anywhere</span>
+      <Group title="Appearance">
+        <Setting
+          title="Theme"
+          wrap
+          control={
+            <Segmented
+              label="Theme"
+              options={[
+                ['system', 'System'],
+                ['light', 'Light'],
+                ['dark', 'Dark'],
+              ]}
+              value={themeChoice}
+              onChange={setTheme}
+            />
+          }
+        >
+          Applies to this device only.
+        </Setting>
+      </Group>
+
+      <Group title="Keyboard">
+        <Setting
+          wrap
+          title="Show Owldrop from anywhere"
+          control={
             <input
-              className="search"
+              className="input mono"
               type="text"
+              aria-label="Show Owldrop from anywhere"
               placeholder="CmdOrCtrl+Alt+O"
               value={shortcutEdit ?? config.shortcut ?? ''}
               onChange={(e) => setShortcutEdit(e.target.value)}
@@ -284,142 +401,72 @@ export default function Settings() {
               spellCheck={false}
               autoComplete="off"
             />
-          </label>
-          <p className="sub2">
-            Desktop app only. Write it like <code>CmdOrCtrl+Shift+Space</code>; leave empty for the default.
-          </p>
-        </div>
+          }
+        >
+          Desktop app only. Write it like <code>CmdOrCtrl+Shift+Space</code>; leave empty for the default.
+        </Setting>
+        <Setting title="In the app">
+          <kbd>j</kbd> <kbd>k</kbd> select, <kbd>s</kbd> save, <kbd>d</kbd> delete, <kbd>/</kbd> filter. On Send,{' '}
+          <kbd>Ctrl</kbd> <kbd>V</kbd> sends the clipboard.
+        </Setting>
+      </Group>
 
-        <div className="set-card">
-          <h3>Updates</h3>
-          <p className="sub2" role="status">
-            {update?.state === 'disabled' ? 'This build does not check for updates.' : `You're on version ${update?.current ?? '…'}`}
-            {update?.latest && update.available ? `. Version ${update.latest} is available` : ''}
-            {update?.state === 'downloading' ? ' — downloading…' : ''}
-            {update?.state === 'error' ? ` — ${update.error ?? 'update failed'}` : ''}
-          </p>
-          {update && update.state !== 'disabled' && (
-            <div className="field-row">
-              <button className="btn ghost" onClick={checkForUpdates} disabled={updateBusy || update.state === 'downloading'}>
-                Check for updates
-              </button>
-              {update.available && update.autoInstall && (
-                <button className="btn" onClick={doInstallUpdate} disabled={updateBusy || update.state === 'downloading'}>
-                  Download &amp; install
+      <Group title="Privacy">
+        {toggle(
+          'telemetry',
+          'Share anonymous usage stats',
+          'App version, operating system, a random install ID and event names like “file sent”. Never file names, contents or who you share with. Apart from this, only what you send or share leaves this machine.',
+        )}
+      </Group>
+
+      <Group title="About">
+        <Setting
+          wrap
+          title="Updates"
+          control={
+            update &&
+            update.state !== 'disabled' && (
+              <>
+                <button className="btn" onClick={checkForUpdates} disabled={updateBusy || update.state === 'downloading'}>
+                  Check for updates
                 </button>
-              )}
-              {update.available && !update.autoInstall && (
-                <ExternalLink className="btn" href={DOWNLOAD_URL}>
-                  Get the latest version
-                </ExternalLink>
-              )}
-            </div>
-          )}
-        </div>
+                {update.available && update.autoInstall && (
+                  <button className="btn primary" onClick={doInstallUpdate} disabled={updateBusy || update.state === 'downloading'}>
+                    Download &amp; install
+                  </button>
+                )}
+                {update.available && !update.autoInstall && (
+                  <ExternalLink className="btn primary" href={DOWNLOAD_URL}>
+                    Get the latest version
+                  </ExternalLink>
+                )}
+              </>
+            )
+          }
+        >
+          <span role="status">
+            {update?.state === 'disabled' ? 'This build does not check for updates.' : `You're on version ${update?.current ?? '?'}.`}
+            {update?.latest && update.available ? ` Version ${update.latest} is available.` : ''}
+            {update?.state === 'downloading' ? ' Downloading it now.' : ''}
+            {update?.state === 'error' ? ` ${update.error ?? 'Update failed'}` : ''}
+          </span>
+        </Setting>
+        <Setting title="Support Owldrop">
+          Owldrop is free, public drop links included. If it saves you time,{' '}
+          <ExternalLink href="https://ko-fi.com/X8X51XKA5G">buy me a coffee</ExternalLink>.
+        </Setting>
+      </Group>
+    </>
+  );
+}
 
-        <div className="set-card">
-          <h3>Open from other devices</h3>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!serve?.enabled}
-              disabled={!serve || serveBusy}
-              onChange={(e) => toggleServe(e.target.checked)}
-            />
-            Secure https:// address on my tailnet
-          </label>
-          {serve?.enabled && serve.url && <CopyValue value={serve.url} />}
-          <p className="sub2">Only your tailnet can reach it. Uses Tailscale Serve and needs MagicDNS.</p>
-          <hr />
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={config.lan}
-              onChange={(e) => patch({ lan: e.target.checked }, 'Applying LAN mode — reload the page if it disconnects')}
-            />
-            LAN mode: any device on my network
-          </label>
-          {config.lan && (config.lanUrls ?? (config.lanUrl ? [config.lanUrl] : [])).map((u) => <CopyValue key={u} value={u} />)}
-          <p className="sub2 warn-text">
-            <b>Only on networks you trust.</b> LAN mode listens on every network interface. Any device that can reach this
-            machine, including others on public Wi-Fi, can open the app, save or open files, and change Tailscale settings.
-          </p>
-        </div>
-
-        <div className="set-card">
-          <h3>Agent access (MCP)</h3>
-          <label className="check">
-            <input type="checkbox" checked={mcpOn} disabled={mcpBusy} onChange={(e) => toggleMcp(e.target.checked)} />
-            Let AI agents on my tailnet send and receive files
-          </label>
-          {mcpOn && (
-            <>
-              <CopyValue label="URL" value={mcpUrl} />
-              {mcp?.token && <CopyValue label="Token" value={mcp.token} secret />}
-              <div className="field-row">
-                <button
-                  className="btn ghost mini"
-                  disabled={mcpBusy}
-                  onClick={() =>
-                    confirmDialog(
-                      'Replace the agent token?',
-                      'Agents using the current token lose access until you give them the new one.',
-                      'Replace token',
-                      rotateMcpToken,
-                    )
-                  }
-                >
-                  Replace token…
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="set-card">
-          <h3>Reverse proxy domains</h3>
-          <p className="sub2">
-            Only needed if you serve Owldrop through your own proxy. List its hostnames, one per line; subdomains are
-            included. Every page on a listed domain gets the same trust as this app.
-          </p>
-          <textarea
-            className="search"
-            rows={2}
-            aria-label="Trusted domains"
-            spellCheck={false}
-            placeholder="drop.example.com"
-            value={domainsEdit ?? domainsText}
-            onChange={(e) => setDomainsEdit(e.target.value)}
-          />
-          {domainsEdit !== null && domainsEdit !== domainsText && (
-            <div className="field-row">
-              <button className="btn" onClick={saveDomains}>
-                Save domains
-              </button>
-              <button className="btn ghost" onClick={() => setDomainsEdit(null)}>
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="set-card">
-          <h3>Privacy</h3>
-          {toggle('telemetry', 'Share anonymous usage stats')}
-          <p className="sub2">
-            App version, operating system, a random install ID and event names like “file sent”. Never file names, contents or
-            who you share with.
-          </p>
-        </div>
-
-        <div className="set-card">
-          <h3>Support Owldrop</h3>
-          <p className="sub2">
-            Owldrop is free, public drop links included. If it saves you time,{' '}
-            <ExternalLink href="https://ko-fi.com/X8X51XKA5G">buy me a coffee</ExternalLink>.
-          </p>
-        </div>
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="group">
+      <div className="group-head">
+        <h2>{title}</h2>
       </div>
+      <div className="list">{children}</div>
     </section>
   );
 }
@@ -432,15 +479,15 @@ function blurOnEnter(e: KeyboardEvent<HTMLInputElement>) {
 function CopyValue({ value, label, secret = false }: { value: string; label?: string; secret?: boolean }) {
   const [shown, setShown] = useState(!secret);
   return (
-    <div className="dl-url-row">
-      {label && <span className="dl-url-label">{label}</span>}
-      <span className="dl-url">{shown ? value : '••••••••••••'}</span>
+    <div className="field">
+      {label && <span>{label}</span>}
+      <span className="url">{shown ? value : '••••••••••••'}</span>
       {secret && (
-        <button className="dl-copy" onClick={() => setShown(!shown)}>
+        <button className="btn sm quiet" onClick={() => setShown(!shown)}>
           {shown ? 'Hide' : 'Show'}
         </button>
       )}
-      <button className="dl-copy" aria-label={'Copy ' + (label ?? value)} onClick={() => copyText(value)}>
+      <button className="btn sm" aria-label={'Copy ' + (label ?? value)} onClick={() => copyText(value)}>
         Copy
       </button>
     </div>
