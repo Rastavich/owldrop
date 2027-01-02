@@ -155,7 +155,7 @@ func (s *server) mcpGetFile(ctx context.Context, name, source string) (map[strin
 		reader io.ReadCloser
 		size   int64
 	)
-	if source == "link" {
+	if storedSource(source) {
 		file := s.drops.file(name)
 		if file == nil {
 			return nil, fmt.Errorf("no such file")
@@ -251,12 +251,18 @@ func (s *server) mcpCallTool(ctx context.Context, name string, args map[string]a
 				return nil, fmt.Errorf("peer %q: %s", peer, reason)
 			}
 		}
+		queued := []tailcfg.StableNodeID{}
 		for _, peer := range peers {
-			if err := s.sendOne(ctx, "mcp-"+newToken(), peer, fileName, int64(len(data)), bytes.NewReader(data), nil); err != nil {
+			waits, err := s.deliver(ctx, sendReq{ID: "mcp-" + newToken(), Peer: peer, Name: fileName, Size: int64(len(data)), Body: bytes.NewReader(data)})
+			if err != nil {
 				return nil, err
 			}
+			if waits {
+				queued = append(queued, peer)
+			}
 		}
-		return map[string]any{"ok": true}, nil
+		// queued peers are offline: Owldrop sends when they come back.
+		return map[string]any{"ok": true, "queued": queued}, nil
 	case "list_inbox":
 		files, err := s.combinedInbox(ctx)
 		if err != nil {
@@ -272,7 +278,7 @@ func (s *server) mcpCallTool(ctx context.Context, name string, args map[string]a
 			dir = s.saveDir()
 		}
 		var path string
-		if source == "link" {
+		if storedSource(source) {
 			path, err = s.linkSave(fileName, dir)
 			if err == nil {
 				s.broadcastInboxNow()
@@ -289,7 +295,7 @@ func (s *server) mcpCallTool(ctx context.Context, name string, args map[string]a
 		if err != nil {
 			return nil, err
 		}
-		if source == "link" {
+		if storedSource(source) {
 			err = s.deleteLinkFile(fileName)
 		} else {
 			err = s.deleteInboxFile(ctx, fileName)
@@ -397,7 +403,38 @@ func (s *server) mcpCallTool(ctx context.Context, name string, args map[string]a
 				maxUses = 1
 			}
 		}
-		link := s.drops.create(linkName, time.Duration(ttlMinutes*float64(time.Minute)), maxUses, 0)
+		message := ""
+		if value, ok := args["message"]; ok {
+			var valid bool
+			if message, valid = value.(string); !valid {
+				return nil, fmt.Errorf("message must be a string")
+			}
+		}
+		var labels []string
+		if value, ok := args["items"]; ok {
+			list, valid := value.([]any)
+			if !valid {
+				return nil, fmt.Errorf("items must be a list of strings")
+			}
+			for _, v := range list {
+				label, valid := v.(string)
+				if !valid {
+					return nil, fmt.Errorf("items must be a list of strings")
+				}
+				labels = append(labels, label)
+			}
+		}
+		message, items, err := newRequest(message, labels)
+		if err != nil {
+			return nil, err
+		}
+		ttl := time.Duration(ttlMinutes * float64(time.Minute))
+		var link *dropLink
+		if len(items) > 0 {
+			link = s.drops.createRequest(linkName, ttl, message, items)
+		} else {
+			link = s.drops.create(linkName, ttl, maxUses, 0)
+		}
 		localURL := s.dropBaseURL() + "drop/" + link.Token
 		publicURL := ""
 		if s.funnelEnabled() {

@@ -13,7 +13,7 @@ export default function EmptyInbox() {
   const dropTest = async () => {
     setBusy(true);
     try {
-      const res = await createDropLink('Try Owldrop', 60, 1, 0);
+      const res = await createDropLink({ name: 'Try Owldrop', ttlMinutes: 60, maxUses: 1, ratePerMin: 0 });
       const token = res.link.token;
       const fd = new FormData();
       fd.append(
@@ -38,7 +38,7 @@ export default function EmptyInbox() {
   const mintLink = async () => {
     setBusy(true);
     try {
-      const res = await createDropLink('', 60, 0, 4);
+      const res = await createDropLink({ name: '', ttlMinutes: 60, maxUses: 0, ratePerMin: 4 });
       if (await copyText(res.shareUrl, true)) {
         toast(res.publicUrl ? 'Public drop link copied' : 'Drop link copied — it only works on your own network until public access is on');
       } else {

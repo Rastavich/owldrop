@@ -54,6 +54,7 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 	defer serverCancel()
 
 	go srv.watchInbox(serverCtx)
+	go srv.runOutbox(serverCtx)
 
 	ns := notifications.New()
 
@@ -76,7 +77,9 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 					win.Focus()
 				}
 				srv.handleOpenURLs(d.Args) // owldrop:// links (Linux/Windows hand them over as args)
-				srv.enqueueShare(fileArgs(d.Args))
+				if len(d.Args) > 1 {       // Args[0] is the program itself
+					srv.enqueueShare(fileArgs(d.Args[1:], d.WorkingDir))
+				}
 			},
 		},
 		Mac: application.MacOptions{
@@ -154,8 +157,19 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 	})
 
 	sh := &shell{app: app, win: win, tray: tray, srv: srv, notif: ns}
+	srv.pickFolder = func() (string, error) {
+		dir, err := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+			Title:                "Send a folder",
+			CanChooseDirectories: true,
+			Window:               win,
+		}).PromptForSingleSelection()
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "cancel") {
+			return "", nil
+		}
+		return dir, err
+	}
 	sh.rebuildTrayMenu()
-	srv.enqueueShare(fileArgs(os.Args[1:]))
+	srv.enqueueShare(fileArgs(os.Args[1:], ""))
 	// owldrop:// links: first launch passes them as args (Linux/Windows);
 	// macOS delivers them as an Apple Event, surfaced by wails as this event
 	// (it also fires for the arg case; handling is idempotent).
@@ -315,8 +329,13 @@ func (sh *shell) quickSend(dev device) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	name := filepath.Base(path)
-	if err := sh.srv.sendOne(ctx, fmt.Sprintf("tray-%d", time.Now().UnixNano()), dev.ID, name, st.Size(), f, nil); err != nil {
+	queued, err := sh.srv.deliver(ctx, sendReq{ID: fmt.Sprintf("tray-%d", time.Now().UnixNano()), Peer: dev.ID, Name: name, Size: st.Size(), Body: f})
+	if err != nil {
 		sh.notify("Owldrop: send failed", fmt.Sprintf("%s → %s: %v", name, dev.Name, err))
+		return
+	}
+	if queued {
+		sh.notify("Owldrop: waiting", fmt.Sprintf("%s is offline. %s goes out when it's back.", dev.Name, name))
 		return
 	}
 	sh.notify("Owldrop: sent", fmt.Sprintf("%s → %s", name, dev.Name))

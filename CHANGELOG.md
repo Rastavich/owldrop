@@ -8,6 +8,46 @@ The `release` workflow turns the newest section below into the GitHub release
 notes and publishes this file to the public install repository, where
 <https://owldrop.app/changelog> renders it. Keep the newest entry on top.
 
+## [0.15.0]
+
+### Added
+
+- **Request files** — on Drop links, list what you need ("Passport scan",
+  "Signed lease") and send one link. The page has a slot for each item, and you
+  see what has arrived and what is missing. *Ask again* reopens an item when a
+  scan is unreadable. People with the link see that something was received, but
+  can't see its file name or download it. Requests last up to 7 days; agents can
+  create them too.
+- **Send to this machine** — the Send page now lists the computer Owldrop runs
+  on, so a phone or laptop with Owldrop open in its browser can put files in
+  that inbox without a drop link. Auto-save applies as usual.
+- **Send folders** — drop a folder on the Send page or use *Choose folder…*.
+  It arrives as a zip with its structure intact.
+- **Sends wait for offline devices** — a file for a device that is asleep or
+  switched off stays in Owldrop and goes out when the device is back, even if
+  you close the page or restart. The Send page shows what is waiting, with
+  *Try now* and *Cancel*. Owldrop keeps trying for 7 days and holds up to
+  20 GiB.
+- **Retry for failed sends** — one click hands the file to the same queue.
+- **Mullvad favourites and country filter** — star a server to keep it at the
+  top of the Mullvad page, and pick a country from the list to see only its
+  servers.
+
+### Fixed
+
+- **Paths and addresses use the right font** in the desktop app on Linux,
+  instead of a serif one.
+- **A custom global shortcut survives a restart.** It was saved but not loaded.
+- **Mullvad servers stay in order** instead of swapping places on each refresh.
+- **A send to a device that stopped responding** ends with an error after two
+  minutes instead of staying at 0% forever.
+- **Drop link uploads auto-save right away** instead of up to 30 seconds later.
+- **Opening Owldrop while it is already running** no longer offers Owldrop's own
+  program file for sending.
+- **Drop links stay in order**, newest first, instead of changing places.
+- **A drop link upload that fails partway** no longer leaves some of its files
+  in the inbox.
+
 ## [0.14.0]
 
 ### Changed

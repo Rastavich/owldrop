@@ -4,16 +4,26 @@ import {
   createDropLink,
   getDropLinks,
   getFunnel,
+  type NewDropLink,
+  reopenRequestItem,
   revokeDropLink,
   setDropLinkAutoSave,
   setFunnel,
 } from '../api';
-import { Setting, Switch } from '../components/Controls';
+import { Segmented, Setting, Switch } from '../components/Controls';
+import Icon from '../components/Icon';
 import PageHead from '../components/PageHead';
 import QueryStatus from '../components/QueryStatus';
 import { toast } from '../store';
 import { copyText, errText, fmtAge } from '../utils';
 import type { DropLink } from '../types';
+
+type Mode = 'link' | 'request';
+
+const MODES: [Mode, string][] = [
+  ['link', 'Drop link'],
+  ['request', 'Request files'],
+];
 
 type LinkState = 'active' | 'revoked' | 'expired' | 'used';
 
@@ -24,12 +34,23 @@ function linkState(l: DropLink): LinkState {
   return 'active';
 }
 
+/** How much of a file request has arrived. */
+function progress(l: DropLink): string {
+  const items = l.items ?? [];
+  const got = items.filter((it) => it.files?.length).length;
+  return got === items.length ? 'All received' : `${got} of ${items.length} received`;
+}
+
 export default function Drops() {
   const qc = useQueryClient();
   const linksQuery = useQuery({ queryKey: ['droplinks'], queryFn: getDropLinks });
   const links = linksQuery.data ?? [];
   const { data: funnel } = useQuery({ queryKey: ['funnel'], queryFn: getFunnel });
+  const [mode, setMode] = useState<Mode>('link');
   const [name, setName] = useState('');
+  const [message, setMessage] = useState('');
+  const [wanted, setWanted] = useState('');
+  const [requestTtl, setRequestTtl] = useState(3 * 1440);
   const [ttl, setTtl] = useState(60);
   const [single, setSingle] = useState(true);
   const [ratePerMin, setRatePerMin] = useState(0);
@@ -48,13 +69,21 @@ export default function Drops() {
     return () => window.clearInterval(t);
   }, []);
 
+  const items = wanted.split('\n').filter((l) => l.trim());
+
   const create = async () => {
     setCreating(true);
+    const link: NewDropLink =
+      mode === 'request'
+        ? { name: name.trim(), ttlMinutes: requestTtl, message, items }
+        : { name: name.trim(), ttlMinutes: ttl, maxUses: single ? 1 : 0, ratePerMin };
     try {
-      const res = await createDropLink(name.trim(), ttl, single ? 1 : 0, ratePerMin);
+      const res = await createDropLink(link);
       setName('');
+      setMessage('');
+      setWanted('');
       const copied = await copyText(res.shareUrl, true);
-      const what = res.publicUrl ? 'Public link' : 'Link';
+      const what = mode === 'request' ? 'Request link' : res.publicUrl ? 'Public link' : 'Link';
       toast(what + (copied ? ' created and copied' : ' created') + (res.publicUrl ? '' : ' — it only works on your own network until public access is on'));
       refresh();
     } catch (e) {
@@ -84,6 +113,9 @@ export default function Drops() {
     <>
       <PageHead title="Drop links" sub="Send someone a link and they can drop files into your inbox from any browser." />
 
+      <div className="link-mode">
+        <Segmented label="Kind of link" options={MODES} value={mode} onChange={setMode} />
+      </div>
       <form
         className="panel new-link"
         onSubmit={(e) => {
@@ -92,40 +124,77 @@ export default function Drops() {
         }}
       >
         <label className="stacked grow">
-          <span>From (optional)</span>
+          <span>{mode === 'request' ? 'Who from (optional)' : 'From (optional)'}</span>
           <input
             className="input"
             type="text"
-            placeholder="Who will use it"
+            placeholder={mode === 'request' ? 'They see this name on the page' : 'Who will use it'}
             value={name}
             onChange={(e) => setName(e.target.value)}
             spellCheck={false}
             autoComplete="off"
           />
         </label>
-        <label className="stacked">
-          <span>Expires after</span>
-          <select className="select" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
-            <option value="5">5 minutes</option>
-            <option value="60">1 hour</option>
-            <option value="1440">1 day</option>
-          </select>
-        </label>
-        <label className="stacked">
-          <span>Upload limit</span>
-          <select className="select" value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
-            <option value="0">No limit</option>
-            <option value="1">1 per minute</option>
-            <option value="3">3 per minute</option>
-            <option value="5">5 per minute</option>
-            <option value="10">10 per minute</option>
-          </select>
-        </label>
-        <label className="check" title="The link stops working after one upload, which can hold several files">
-          <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} /> One upload only
-        </label>
-        <button className="btn primary" type="submit" disabled={creating}>
-          {creating ? 'Creating…' : 'Create link'}
+        {mode === 'request' ? (
+          <>
+            <label className="stacked">
+              <span>Expires after</span>
+              <select className="select" value={requestTtl} onChange={(e) => setRequestTtl(Number(e.target.value))}>
+                <option value="1440">1 day</option>
+                <option value="4320">3 days</option>
+                <option value="10080">7 days</option>
+              </select>
+            </label>
+            <label className="stacked full">
+              <span>What you need, one per line</span>
+              <textarea
+                className="input"
+                rows={3}
+                placeholder={'Passport scan\nSigned lease'}
+                value={wanted}
+                onChange={(e) => setWanted(e.target.value)}
+              />
+            </label>
+            <label className="stacked full">
+              <span>Message (optional)</span>
+              <textarea
+                className="input"
+                rows={2}
+                maxLength={2000}
+                placeholder="Say who you are and what the files are for"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </label>
+            <span className="note spacer">The link works while this computer is on and Owldrop is running.</span>
+          </>
+        ) : (
+          <>
+            <label className="stacked">
+              <span>Expires after</span>
+              <select className="select" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+                <option value="5">5 minutes</option>
+                <option value="60">1 hour</option>
+                <option value="1440">1 day</option>
+              </select>
+            </label>
+            <label className="stacked">
+              <span>Upload limit</span>
+              <select className="select" value={ratePerMin} onChange={(e) => setRatePerMin(Number(e.target.value))}>
+                <option value="0">No limit</option>
+                <option value="1">1 per minute</option>
+                <option value="3">3 per minute</option>
+                <option value="5">5 per minute</option>
+                <option value="10">10 per minute</option>
+              </select>
+            </label>
+            <label className="check" title="The link stops working after one upload, which can hold several files">
+              <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} /> One upload only
+            </label>
+          </>
+        )}
+        <button className="btn primary" type="submit" disabled={creating || (mode === 'request' && !items.length)}>
+          {creating ? 'Creating…' : mode === 'request' ? 'Create request' : 'Create link'}
         </button>
       </form>
 
@@ -179,8 +248,11 @@ export default function Drops() {
                   {archived.map((l) => (
                     <div key={l.token} className="link-item dead">
                       <div className="inline">
-                        <span className="ellipsis">{l.name || 'Unnamed link'}</span>
-                        <span>{linkState(l)}</span>
+                        <span className="ellipsis">{l.name || (l.items ? 'File request' : 'Unnamed link')}</span>
+                        <span>
+                          {l.items && progress(l) + ' · '}
+                          {l.items && l.revoked ? 'closed' : linkState(l)}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -214,10 +286,20 @@ function LinkCard({ link: l, showPublic, onChange }: { link: DropLink; showPubli
   const revoke = async () => {
     try {
       await revokeDropLink(l.token);
-      toast('Link revoked');
+      toast(l.items ? 'Request closed' : 'Link revoked');
       onChange();
     } catch (e) {
-      toast("Couldn't revoke link: " + errText(e), undefined, 'err');
+      toast(`Couldn't ${l.items ? 'close request' : 'revoke link'}: ` + errText(e), undefined, 'err');
+    }
+  };
+
+  const askAgain = async (item: number, label: string) => {
+    try {
+      await reopenRequestItem(l.token, item);
+      toast(`“${label}” is marked as missing again. Let ${l.name || 'them'} know to open the link once more.`);
+      onChange();
+    } catch (e) {
+      toast("Couldn't ask again: " + errText(e), undefined, 'err');
     }
   };
 
@@ -227,15 +309,35 @@ function LinkCard({ link: l, showPublic, onChange }: { link: DropLink; showPubli
   return (
     <div className="link-item">
       <div className="inline">
-        <strong className="ellipsis">{l.name || 'Unnamed link'}</strong>
+        <strong className="ellipsis">{l.name || (l.items ? 'File request' : 'Unnamed link')}</strong>
         <span className="note">
-          Expires {fmtAge(l.expires)} · {l.maxUses > 0 ? `${l.uses} of ${l.maxUses} used` : `${l.uses} upload${l.uses === 1 ? '' : 's'}`}
+          Expires {fmtAge(l.expires)} ·{' '}
+          {l.items ? progress(l) : l.maxUses > 0 ? `${l.uses} of ${l.maxUses} used` : `${l.uses} upload${l.uses === 1 ? '' : 's'}`}
           {l.ratePerMin > 0 && ` · max ${l.ratePerMin}/min`}
         </span>
         <button className="btn sm quiet danger" onClick={revoke}>
-          Revoke
+          {l.items ? 'Close' : 'Revoke'}
         </button>
       </div>
+      {l.items && (
+        <ul className="checklist">
+          {l.items.map((it, i) => (
+            <li key={i} className={it.files?.length ? 'got' : undefined}>
+              <span className="mark" role="img" aria-label={it.files?.length ? 'Received' : 'Missing'}>
+                {!!it.files?.length && <Icon name="check" size={12} />}
+              </span>
+              <span className="what">
+                {it.label} {!!it.files?.length && <span className="files">{it.files.join(', ')}</span>}
+              </span>
+              {!!it.files?.length && (
+                <button className="btn sm quiet" onClick={() => askAgain(i, it.label)} aria-label={`Ask for ${it.label} again`}>
+                  Ask again
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {urls.map(([label, url]) => (
         <div key={label} className="field">
           <span>{label}</span>

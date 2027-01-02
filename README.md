@@ -42,6 +42,12 @@ hostname where nothing else is reachable.)
   picker, or drag & drop onto the window; **send to several devices at
   once** via the checklist popover; Save all / Save all to… for batch
   receiving
+- **Send to this machine** — open Owldrop from another device's browser and
+  the machine it runs on is the first send target; files land in its inbox
+- **Folders** — drop a folder, or *Choose folder…*; it is sent as a zip
+- **Send queue** — sends to an offline device wait in Owldrop and go out when
+  it comes back (up to 7 days and 20 GiB, across restarts). Failed sends can
+  be handed to the same queue with *Retry*
 - **LAN mode** — Settings toggle (or `--lan`): the app listens on every
   network interface, and any device that can reach this machine can open it
   at `http://<ip>:8976/`, including other clients on public Wi-Fi. Peers are
@@ -60,6 +66,8 @@ hostname where nothing else is reachable.)
   automatically issued/renewed Let's Encrypt certificate, tailnet-only
   (Funnel for public drop links is unchanged; when Funnel is on, only
   `/drop/*` is exposed to the internet).
+- **Request files** — a drop link with a checklist ("Passport scan", "Signed
+  lease") that shows what is still missing
 - **Per-link auto-save** — Drop links can route their uploads straight
   into a folder: set it on the link row in Drop links, and files sent
   through that link are saved there automatically, even when global
@@ -105,7 +113,8 @@ hostname where nothing else is reachable.)
 - **History export** — one click dumps the full log as JSON
 - **Mullvad VPN** — a Mullvad tab lists every Mullvad exit node your tailnet
   offers (grouped by country), connects with one click, and shows live
-  connection status. Requires the Mullvad add-on on your tailnet. Never
+  connection status. Filter by country, and star the servers you use to keep
+  them at the top. Requires the Mullvad add-on on your tailnet. Never
   exposed through Funnel
 
 ## Agent MCP (tailnet)
@@ -319,6 +328,12 @@ lifetime, single-file or unlimited). Anyone who opens the URL in a browser
 — no Tailscale account needed — can drop a file straight into your inbox,
 with "via drop link" attribution. Links expire, can be single-use, and can
 be revoked instantly.
+
+**Request files** turns a link into a checklist: list what you need, add a
+message, and the page gets one slot per item. Drop links then shows what has
+arrived and what is missing. A request stays open until it expires (up to 7
+days) or you close it, and takes at most 20 uploads per item on average.
+Visitors see that an item was received, never its file name or contents.
 
 - The URL token is the only auth, so keep links short-lived.
 - Uploads are quarantined and go through the same save/delete and

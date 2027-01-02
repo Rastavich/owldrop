@@ -1,7 +1,8 @@
 // Save/delete/send operations shared by the views. Progress lives in the
 // transfers store; the SSE stream keeps it moving.
-import { deleteInboxFile, saveInboxFile, sendFile as sendFileApi } from './api';
+import { deleteInboxFile, saveInboxFile, sendFile, sendFolder } from './api';
 import { openPathWithWarning } from './components/ConfirmModal';
+import type { Folder } from './folders';
 import { queryClient } from './queryClient';
 import { confirmDialog, putSaving, putSending, removeSaving, removeSending, toast, transfersStore, updateSaving, updateSending } from './store';
 import type { SendTarget, WaitingFile } from './types';
@@ -62,29 +63,77 @@ export function deleteFile(file: WaitingFile) {
   });
 }
 
-export function sendFileToDevices(file: File, targets: SendTarget[]) {
+interface SendJob {
+  name: string;
+  size: number;
+  folder?: boolean;
+  post: (id: string, peer: string, queue: boolean) => Promise<{ queued: boolean }>;
+}
+
+// Failed sends, kept so Retry still has the file.
+const failedSends = new Map<string, { job: SendJob; target: SendTarget }>();
+
+export function queuedToast(name: string, devices: string) {
+  toast(`${devices} can't be reached right now. ${name} is queued and goes out by itself.`);
+}
+
+async function startSend(job: SendJob, t: SendTarget, queue: boolean) {
+  const id = uuid();
+  putSending(id, { name: job.name, peer: t.id, peerName: t.name, peerOS: t.os, folder: job.folder, sent: 0, size: job.size, done: false });
+  try {
+    const { queued } = await job.post(id, t.id, queue);
+    if (queued) {
+      // From here on it is the server's: the outbox lists it.
+      await queryClient.invalidateQueries({ queryKey: ['outbox'] });
+      removeSending(id);
+      if (!queue) queuedToast(job.name, t.name);
+      return;
+    }
+    updateSending(id, { done: true });
+    // For phones, say where the file landed: people go hunting for it.
+    const mobile = !t.self && isMobileOS(t.os);
+    if (t.self) toast(`${job.name} is in the inbox on ${t.name}`);
+    else toast(`${mobile ? 'Delivered' : 'Sent'} ${job.name} to ${t.name}` + (mobile ? ` — ${receiveHint(t.os)}` : ''));
+    queryClient.invalidateQueries({ queryKey: ['history'] });
+    window.setTimeout(() => removeSending(id), 5000);
+  } catch (e) {
+    // A failed send stays listed until retried or dismissed.
+    const err = errText(e);
+    failedSends.set(id, { job, target: t });
+    updateSending(id, { done: true, err });
+    toast(`Failed to send ${job.name} to ${t.name}: ${err}`, undefined, 'err');
+  }
+}
+
+function sendToDevices(job: SendJob, targets: SendTarget[]) {
   if (!targets.length) {
     toast('Pick a device to send to first', undefined, 'err');
     return;
   }
-  for (const t of targets) {
-    const id = uuid();
-    putSending(id, { name: file.name, peer: t.id, peerName: t.name, sent: 0, size: file.size, done: false });
-    (async () => {
-      try {
-        await sendFileApi(id, t.id, file.name, file);
-        updateSending(id, { done: true });
-        // For phones, say where the file landed: people go hunting for it.
-        const mobile = isMobileOS(t.os);
-        toast(`${mobile ? 'Delivered' : 'Sent'} ${file.name} to ${t.name}` + (mobile ? ` — ${receiveHint(t.os)}` : ''));
-        queryClient.invalidateQueries({ queryKey: ['history'] });
-        window.setTimeout(() => removeSending(id), 5000);
-      } catch (e) {
-        // A failed send stays listed until dismissed.
-        const err = errText(e);
-        updateSending(id, { done: true, err });
-        toast(`Failed to send ${file.name} to ${t.name}: ${err}`, undefined, 'err');
-      }
-    })();
+  for (const t of targets) startSend(job, t, false);
+}
+
+export function sendFileToDevices(file: File, targets: SendTarget[]) {
+  sendToDevices({ name: file.name, size: file.size, post: (id, peer, queue) => sendFile(id, peer, file, queue) }, targets);
+}
+
+export function sendFolderToDevices(folder: Folder, targets: SendTarget[]) {
+  if (!folder.files.length) {
+    toast(`${folder.name} is empty`, undefined, 'err');
+    return;
   }
+  const size = folder.files.reduce((n, f) => n + f.file.size, 0);
+  sendToDevices({ name: folder.name + '.zip', size, folder: true, post: (id, peer, queue) => sendFolder(id, peer, folder, queue) }, targets);
+}
+
+// Retry hands the file to the server's queue, which keeps trying by itself.
+export function retrySend(id: string) {
+  const failed = failedSends.get(id);
+  dismissSend(id);
+  if (failed) startSend(failed.job, failed.target, true);
+}
+
+export function dismissSend(id: string) {
+  failedSends.delete(id);
+  removeSending(id);
 }

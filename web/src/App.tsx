@@ -1,7 +1,7 @@
 import { Link, Outlet, useLocation } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { dismissTailcatIncoming, getDropLinks, getInbox, getTailcat } from './api';
+import { dismissTailcatIncoming, getDropLinks, getInbox, getOutbox, getTailcat } from './api';
 import { connectEvents } from './events';
 import DaemonStatus from './components/DaemonStatus';
 import ConnectBanner from './components/ConnectBanner';
@@ -28,6 +28,7 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
 export default function App() {
   const { data: inbox = [] } = useQuery({ queryKey: ['inbox'], queryFn: getInbox });
   const { data: links = [] } = useQuery({ queryKey: ['droplinks'], queryFn: getDropLinks });
+  const { data: outbox = [] } = useQuery({ queryKey: ['outbox'], queryFn: getOutbox });
   const activeLinks = links.filter((l) => !l.expired && !l.revoked && (l.maxUses === 0 || l.uses < l.maxUses)).length;
 
   useEffect(() => connectEvents(), []);
@@ -60,7 +61,7 @@ export default function App() {
   const { pathname } = useLocation();
   useEffect(() => {
     nav.current?.querySelector('.nav-link.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }, [pathname, inbox.length, activeLinks]); // badges change the tab widths
+  }, [pathname, inbox.length, outbox.length, activeLinks]); // badges change the tab widths
 
   return (
     <div className="app">
@@ -82,6 +83,7 @@ export default function App() {
               <Icon name={icon} />
               {label}
               {to === '/' && inbox.length > 0 && <span className="count new">{inbox.length}</span>}
+              {to === '/send' && outbox.length > 0 && <span className="count">{outbox.length}</span>}
               {to === '/drops' && activeLinks > 0 && <span className="count">{activeLinks}</span>}
             </Link>
           ))}

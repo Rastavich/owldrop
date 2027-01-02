@@ -14,10 +14,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"tailscale.com/tailcfg"
 )
 
 // Drop links are short-lived, capability-URL invitations to upload files
@@ -46,17 +49,33 @@ type dropLink struct {
 	// RatePerMin caps uploads per minute; 0 = unlimited. Token-bucket
 	// enforced per link, memory-resident (resets on restart).
 	RatePerMin int `json:"ratePerMin"`
+	// Message is shown on the public page. Items make the link a file
+	// request (see request.go).
+	Message string        `json:"message,omitempty"`
+	Items   []requestItem `json:"items,omitempty"`
 }
+
+// Files sent to this machine from its own Send page are stored beside the
+// drop-link uploads, in a folder no link token (hex) can name.
+const localDrops = "local"
+
+// selfPeer is the send target for this machine's own inbox.
+const selfPeer tailcfg.StableNodeID = "self"
+
+// storedSource reports whether an inbox source is a file Owldrop holds
+// itself, rather than one in the daemon's Taildrop inbox.
+func storedSource(source string) bool { return source == "link" || source == "local" }
 
 // linkFile is one uploaded file sitting in the quarantine area, exposed to
 // the UI as an inbox item.
 type linkFile struct {
-	Token   string    `json:"-"`
+	Token   string    `json:"-"` // link token, or localDrops
 	Name    string    `json:"name"`
 	Path    string    `json:"-"`
 	Size    int64     `json:"size"`
 	Arrived time.Time `json:"arrived"`
 	Sender  string    `json:"sender,omitempty"`
+	Request string    `json:"request,omitempty"` // the request item it answers
 }
 
 type dropManager struct {
@@ -141,7 +160,10 @@ func (m *dropManager) load() {
 		}
 		link := m.links[ent.Name()]
 		if link == nil {
-			continue
+			if ent.Name() != localDrops {
+				continue
+			}
+			link = &dropLink{}
 		}
 		files, _ := os.ReadDir(filepath.Join(m.dir, ent.Name()))
 		for _, f := range files {
@@ -160,6 +182,7 @@ func (m *dropManager) load() {
 				Size:    fi.Size(),
 				Arrived: fi.ModTime(),
 				Sender:  link.Name,
+				Request: link.requestLabel(f.Name()),
 			}
 		}
 	}
@@ -189,22 +212,23 @@ func (m *dropManager) linkListLocked() []*dropLink {
 
 // create makes a new link; ttl is a duration, maxUses and ratePerMin 0 = unlimited.
 func (m *dropManager) create(name string, ttl time.Duration, maxUses int, ratePerMin int) *dropLink {
+	return m.add(dropLink{Name: name, MaxUses: maxUses, RatePerMin: ratePerMin}, ttl)
+}
+
+// add gives l its token and lifetime and stores it.
+func (m *dropManager) add(l dropLink, ttl time.Duration) *dropLink {
 	tok := make([]byte, 16)
 	rand.Read(tok)
-	l := &dropLink{
-		Token:      hex.EncodeToString(tok),
-		Name:       name,
-		Created:    time.Now(),
-		Expires:    time.Now().Add(ttl),
-		MaxUses:    maxUses,
-		RatePerMin: ratePerMin,
-	}
+	l.Token = hex.EncodeToString(tok)
+	l.Created = time.Now()
+	l.Expires = l.Created.Add(ttl)
+	stored := l
 	m.mu.Lock()
-	m.links[l.Token] = l
+	m.links[l.Token] = &stored
 	m.mu.Unlock()
 	tele.event("drop_link_created")
 	m.persist()
-	return l
+	return &l
 }
 
 // usable reports whether the link currently accepts uploads.
@@ -215,22 +239,39 @@ func (m *dropManager) usable(token string) (bool, string) {
 	if l == nil {
 		return false, "This drop link doesn't exist."
 	}
+	request := len(l.Items) > 0
 	if l.Revoked {
+		if request {
+			return false, "This file request has been closed."
+		}
 		return false, "This drop link has been revoked."
 	}
 	if time.Now().After(l.Expires) {
+		if request {
+			return false, "This file request has expired. Ask the person who sent it for a new link."
+		}
 		return false, "This drop link has expired."
 	}
 	if l.MaxUses > 0 && l.Uses >= l.MaxUses {
+		if request {
+			return false, "This file request can't take any more uploads."
+		}
 		return false, "This drop link has already been used."
 	}
 	return true, ""
 }
 
+// get returns a copy of the link (nil if unknown): the stored one changes with
+// every upload.
 func (m *dropManager) get(token string) *dropLink {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.links[token]
+	l := m.links[token]
+	if l == nil {
+		return nil
+	}
+	c := *l
+	return &c
 }
 
 func (m *dropManager) revoke(token string) {
@@ -242,10 +283,17 @@ func (m *dropManager) revoke(token string) {
 	m.persist()
 }
 
+// list returns copies, like get, newest first.
 func (m *dropManager) list() []*dropLink {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.linkListLocked()
+	links := m.linkListLocked()
+	for i, l := range links {
+		c := *l
+		links[i] = &c
+	}
+	slices.SortFunc(links, func(a, b *dropLink) int { return b.Created.Compare(a.Created) })
+	return links
 }
 
 func (m *dropManager) file(name string) *linkFile {
@@ -298,6 +346,24 @@ func (m *dropManager) storeFile(token, baseName string, size int64, content io.R
 	return lf, nil
 }
 
+// addLocal moves a finished upload into the inbox. taken holds the names in
+// the daemon's inbox.
+func (m *dropManager) addLocal(spooled, baseName string, size int64, taken map[string]bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dir := filepath.Join(m.dir, localDrops)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	name := uniqueName(baseName, func(n string) bool { return m.files[n] != nil || taken[n] })
+	path := filepath.Join(dir, name)
+	if err := os.Rename(spooled, path); err != nil {
+		return err
+	}
+	m.files[name] = &linkFile{Token: localDrops, Name: name, Path: path, Size: size, Arrived: time.Now()}
+	return nil
+}
+
 // setAutoSaveDir sets (or, with dir == "", clears) the per-link auto-save
 // rule. The dir must exist.
 func (m *dropManager) setAutoSaveDir(token, dir string) error {
@@ -336,10 +402,8 @@ func (m *dropManager) useOnce(token string) {
 // (allowed, retryAfterSeconds). Links without a rate limit (RatePerMin <= 0)
 // always pass. Rate-limit state is memory-resident and not persisted.
 func (m *dropManager) checkRate(token string) (bool, int) {
-	m.mu.Lock()
-	l, ok := m.links[token]
-	m.mu.Unlock()
-	if !ok || l.Revoked || l.RatePerMin <= 0 {
+	l := m.get(token)
+	if l == nil || l.Revoked || l.RatePerMin <= 0 {
 		return true, 0
 	}
 	m.rlMu.Lock()
@@ -363,42 +427,18 @@ func (m *dropManager) linkInbox() []waitingFile {
 	defer m.mu.Unlock()
 	out := make([]waitingFile, 0, len(m.files))
 	for _, f := range m.files {
-		out = append(out, waitingFile{
-			Name:      f.Name,
-			Size:      f.Size,
-			Arrived:   f.Arrived,
-			Source:    "link",
-			Sender:    f.Sender,
-			LinkToken: f.Token,
-		})
+		wf := waitingFile{Name: f.Name, Size: f.Size, Arrived: f.Arrived, Source: "local"}
+		if f.Token != localDrops {
+			wf.Source, wf.Sender, wf.LinkToken, wf.Request = "link", f.Sender, f.Token, f.Request
+		}
+		out = append(out, wf)
 	}
+	slices.SortFunc(out, func(a, b waitingFile) int { return a.Arrived.Compare(b.Arrived) })
 	return out
 }
 
 // --- HTTP handlers (public: the URL token is the auth) --------------------
 
-func (s *server) handleDropPage(w http.ResponseWriter, r *http.Request) {
-	token := dropTokenFromPath(r.URL.Path)
-	if ok, msg := s.drops.usable(token); !ok {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>Drop link</title>"+
-			"<meta name=viewport content='width=device-width, initial-scale=1'>"+
-			"<body style='font:16px/1.5 system-ui,sans-serif;background:#f5f7f5;color:#16211b;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box'>"+
-			"<p style='max-width:40ch;text-align:center'>%s</p></body>", htmlEscape(msg))
-		return
-	}
-	l := s.drops.get(token)
-	// The name is a label for whoever uploads, not the recipient.
-	who := ""
-	if l.Name != "" {
-		who = "Link for <b>" + htmlEscape(l.Name) + "</b> · "
-	}
-	html := strings.ReplaceAll(dropPageHTML, "__WHO__", who)
-	html = strings.ReplaceAll(html, "__EXPIRES__", l.Expires.UTC().Format(time.RFC3339))
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	io.WriteString(w, html)
-}
 func (s *server) handleDropUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -419,6 +459,15 @@ func (s *server) handleDropUpload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeJSONStatus(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded", "retryAfter": retry})
 		return
+	}
+	link := s.drops.get(token)
+	item := -1
+	if len(link.Items) > 0 {
+		var err error
+		if item, err = strconv.Atoi(r.URL.Query().Get("item")); err != nil || item < 0 || item >= len(link.Items) {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "pick which requested item this is for"})
+			return
+		}
 	}
 	// Consume the use up front: a single-use link can't be raced past 1
 	// upload, and a failed upload consumes the slot (safer default than
@@ -452,6 +501,10 @@ func (s *server) handleDropUpload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	inboxHas := func(n string) bool {
+		// A request lists its files by name, including those saved since.
+		if link.requestLabel(n) != "" {
+			return true
+		}
 		files, err := tsInbox(ctx)
 		if err != nil {
 			return false
@@ -464,46 +517,68 @@ func (s *server) handleDropUpload(w http.ResponseWriter, r *http.Request) {
 		return false
 	}
 
-	var lfs []*linkFile
-	if isFolder {
-		lf, err := s.storeFolderZip(token, parts, paths, inboxHas)
-		if err != nil {
-			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-			return
-		}
-		lfs = []*linkFile{lf}
-	} else {
-		for _, p := range parts {
-			f, err := p.Open()
-			if err != nil {
-				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-				return
-			}
-			base := filepath.Base(p.Filename)
-			if base == "." || base == "" {
-				base = "upload.bin"
-			}
-			lf, err := s.drops.storeFile(token, base, p.Size, f, inboxHas)
-			f.Close()
-			if err != nil {
-				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-				return
-			}
-			lfs = append(lfs, lf)
-		}
+	lfs, err := s.storeUpload(token, parts, paths, isFolder, inboxHas)
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
 	}
-
-	files := make([]waitingFile, 0, len(lfs))
-	s.history.recordArrivals(files)
-	s.broadcastInboxNow()
 	names := make([]string, 0, len(lfs))
 	var total int64
 	for _, lf := range lfs {
 		names = append(names, lf.Name)
 		total += lf.Size
 	}
+	resp := map[string]any{"ok": true, "names": names, "size": total}
+	event := map[string]any{"type": "droplinks"}
+	if item >= 0 {
+		received, completed := s.drops.fulfil(token, item, lfs)
+		resp = map[string]any{"ok": true, "received": received}
+		if completed {
+			event["completed"], event["name"] = true, link.Name
+		}
+	}
+	s.hub.broadcast(event)
+	s.storedFilesArrived()
 	tele.event("drop_link_used")
-	writeJSON(w, map[string]any{"ok": true, "names": names, "size": total})
+	writeJSON(w, resp)
+}
+
+// storeUpload puts one upload's files in the quarantine: all of them, or none
+// when one fails.
+func (s *server) storeUpload(token string, parts []*multipart.FileHeader, paths []string, isFolder bool, inboxHas func(string) bool) (lfs []*linkFile, err error) {
+	if isFolder {
+		lf, err := s.storeFolderZip(token, parts, paths, inboxHas)
+		if err != nil {
+			return nil, err
+		}
+		return []*linkFile{lf}, nil
+	}
+	defer func() {
+		if err != nil {
+			for _, lf := range lfs {
+				s.drops.removeFile(lf.Name)
+				os.Remove(lf.Path)
+			}
+			lfs = nil
+		}
+	}()
+	for _, p := range parts {
+		f, err := p.Open()
+		if err != nil {
+			return lfs, err
+		}
+		base := filepath.Base(p.Filename)
+		if base == "." || base == "" {
+			base = "upload.bin"
+		}
+		lf, err := s.drops.storeFile(token, base, p.Size, f, inboxHas)
+		f.Close()
+		if err != nil {
+			return lfs, err
+		}
+		lfs = append(lfs, lf)
+	}
+	return lfs, nil
 }
 
 // storeFolderZip zips a dropped folder into one quarantined inbox item named
@@ -610,10 +685,6 @@ func dropTokenFromPath(p string) string {
 	return ""
 }
 
-func htmlEscape(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;").Replace(s)
-}
-
 // uniqueName returns base possibly suffixed with " (N)" so no collision
 // with existing names (per the taken predicate).
 func uniqueName(base string, taken func(string) bool) string {
@@ -640,6 +711,53 @@ func (s *server) combinedInbox(ctx context.Context) ([]waitingFile, error) {
 	}
 	files = append(files, s.drops.linkInbox()...)
 	return files, nil
+}
+
+// receiveLocal puts a file into this machine's own inbox.
+func (s *server) receiveLocal(ctx context.Context, q sendReq) error {
+	path, size := q.Spooled, q.Size
+	if path == "" {
+		var err error
+		if path, size, err = s.spoolBody(q, -1); err != nil {
+			return err
+		}
+	} else {
+		// The spool may still go to other devices.
+		src := path
+		path = src + ".local"
+		if err := linkOrCopy(src, path); err != nil {
+			os.Remove(path)
+			return err
+		}
+	}
+	taken := map[string]bool{}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	files, _ := tsInbox(cctx)
+	cancel()
+	for _, f := range files {
+		taken[f.Name] = true
+	}
+	if err := s.drops.addLocal(path, q.Name, size, taken); err != nil {
+		os.Remove(path)
+		return err
+	}
+	s.storedFilesArrived()
+	return nil
+}
+
+// storedFilesArrived shows, logs and auto-saves files Owldrop just stored,
+// instead of leaving that to the inbox watcher's next poll (up to 30s).
+func (s *server) storedFilesArrived() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	files, err := s.combinedInbox(ctx)
+	if err != nil {
+		return
+	}
+	s.hub.broadcast(inboxEvent{Type: "inbox", Files: files})
+	s.history.recordArrivals(files)
+	// Only our own files: the watcher may be saving the daemon's right now.
+	s.maybeAutoSave(context.Background(), s.drops.linkInbox())
 }
 
 // linkSave moves a quarantined upload into dir (conflict-renamed), then
@@ -693,128 +811,3 @@ func (s *server) deleteLinkFile(name string) error {
 	s.broadcastInboxNow()
 	return nil
 }
-
-// dropPageHTML is the minimal public upload page served at /drop/<token>.
-// The URL token is embedded in the page's own origin; nothing else is.
-const dropPageHTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Send a file</title>
-<style>
-:root{color-scheme:light;--text:#16211b;--muted:#56635b;--line:#d5dcd7;--brand:#1f6b4b;--red:#b3362a}
-*{box-sizing:border-box}
-body{margin:0;background:#f5f7f5;color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.card{width:100%;max-width:480px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:28px}
-.mark{display:block;width:40px;height:40px;margin-bottom:18px}
-h1{margin:0 0 4px;font-size:24px;line-height:1.25;letter-spacing:-.02em}
-.meta{color:var(--muted);font-size:14px;margin:0 0 22px;overflow-wrap:anywhere}
-.meta b{color:var(--text)}
-.drop{display:block;width:100%;font:inherit;color:inherit;background:#f5f7f5;border:1.5px dashed #9fb0a5;border-radius:10px;padding:40px 18px;cursor:pointer;transition:border-color .12s,background .12s}
-.drop:hover,.drop.over{border-color:var(--brand);background:#e9f2ed}
-.drop:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
-.drop:disabled{opacity:.55;cursor:default}
-.drop span{display:block;color:var(--muted);font-size:14px}
-.drop .t{color:var(--text);font-size:16px;font-weight:600}
-#status{margin-top:16px;font-size:14px;min-height:22px;overflow-wrap:anywhere}
-#status.ok{color:var(--brand);font-weight:600}
-#status.err{color:var(--red)}
-.bar{height:6px;border-radius:3px;background:#e1e7e3;overflow:hidden;margin-top:16px;display:none}
-.bar.on{display:block}
-.bar .fill{height:100%;width:0;background:var(--brand);transition:width .15s}
-</style>
-</head>
-<body>
-<div class="card">
-  <svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#1d4a3a"/><g transform="translate(0,18)"><path d="M148 116 214 178 128 190ZM364 116 298 178 384 190Z" fill="#f3f2ea"/><circle cx="192" cy="240" r="88" fill="#f3f2ea"/><circle cx="320" cy="240" r="88" fill="#f3f2ea"/><circle cx="192" cy="240" r="36" fill="#10241c"/><circle cx="320" cy="240" r="36" fill="#10241c"/><path d="M234 302H278L256 346Z" fill="#f2b33d"/></g></svg>
-  <h1>Send a file</h1>
-  <p class="meta">__WHO__Expires <time id="expires" datetime="__EXPIRES__"></time></p>
-  <button type="button" class="drop" id="drop">
-    <span class="t">Choose files</span>
-    <span>or drop files or a folder here</span>
-  </button>
-  <input type="file" id="file" multiple hidden>
-  <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
-  <div id="status" role="status"></div>
-</div>
-<script>
-const token = location.pathname.split('/')[2];
-const drop = document.getElementById('drop');
-const status = document.getElementById('status');
-const bar = document.getElementById('bar');
-const fill = document.getElementById('fill');
-const expires = document.getElementById('expires');
-// In the visitor's own time zone.
-expires.textContent = new Date(expires.dateTime).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-function setStatus(msg, kind) { status.textContent = msg; status.className = kind || ''; }
-drop.addEventListener('click', () => document.getElementById('file').click());
-document.getElementById('file').addEventListener('change', e => { send(Array.from(e.target.files, file => ({ file, path: file.name }))); e.target.value = ''; });
-// The whole page accepts drops: a miss would make the browser open the file.
-document.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
-document.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
-document.addEventListener('drop', async e => {
-  e.preventDefault();
-  drop.classList.remove('over');
-  if (drop.disabled) return;
-  // Entries must be read before the first await: the event's data is gone after.
-  const entries = Array.from(e.dataTransfer.items, i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
-  const files = [];
-  try {
-    for (const entry of entries) await walk(entry, files);
-  } catch (err) {
-    setStatus('Could not read the dropped files: ' + err.message, 'err');
-    return;
-  }
-  if (files.length) send(files);
-  else if (entries.length) setStatus('That folder is empty.', 'err');
-});
-// walk collects every file under a dropped file or folder, with its path.
-async function walk(entry, out) {
-  const path = entry.fullPath.replace(/^\//, '');
-  if (entry.isFile) {
-    out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), path });
-    return;
-  }
-  const reader = entry.createReader();
-  for (;;) { // readEntries returns the list in chunks
-    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
-    if (!batch.length) return;
-    for (const child of batch) await walk(child, out);
-  }
-}
-async function send(files) {
-  if (!files.length || drop.disabled) return;
-  const fd = new FormData();
-  for (const { file, path } of files) {
-    // Go's multipart parser strips paths from part filenames, so the folder
-    // structure travels in a parallel 'path' field; the server re-zips it.
-    fd.append('file', file, file.name);
-    fd.append('path', path);
-  }
-  const what = files.length > 1 ? files.length + ' files' : files[0].file.name;
-  drop.disabled = true; // one upload at a time: each uses up the link
-  setStatus('Uploading ' + what + '…');
-  bar.classList.add('on');
-  fill.style.width = '0';
-  let data = null;
-  try {
-    await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/drop/' + token + '/upload');
-      xhr.upload.onprogress = e => { if (e.lengthComputable) fill.style.width = Math.round(e.loaded * 100 / e.total) + '%'; };
-      xhr.onload = () => { if (xhr.status === 200) { try { data = JSON.parse(xhr.responseText); } catch {} resolve(); } else { try { reject(new Error(JSON.parse(xhr.responseText).error || 'upload failed')); } catch { reject(new Error('upload failed (' + xhr.status + ')')); } } };
-      xhr.onerror = () => reject(new Error('network error'));
-      xhr.send(fd);
-    });
-    bar.classList.remove('on');
-    setStatus('Sent! ' + what + ' arrived. You can close this page.', 'ok');
-  } catch (e) {
-    bar.classList.remove('on');
-    setStatus(e.message, 'err');
-  }
-  drop.disabled = false;
-}
-</script>
-</body>
-</html>`

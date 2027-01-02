@@ -264,7 +264,9 @@ function InboxRow({
         <div className="name">{file.name}</div>
         <div className="sub">
           {fmtSize(file.size)} · <span title={new Date(file.arrived).toLocaleString()}>{fmtAge(file.arrived)}</span>
-          {file.source === 'link' ? (file.sender ? ` · via drop link from ${file.sender}` : ' · via drop link') : ''}
+          {file.source === 'link' &&
+            (file.request ? ` · for “${file.request}”` : ' · via drop link') + (file.sender ? ` from ${file.sender}` : '')}
+          {file.source === 'local' && ' · sent from Owldrop'}
         </div>
       </div>
       {saving && !saving.done ? (

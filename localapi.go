@@ -38,9 +38,10 @@ type waitingFile struct {
 	Name      string    `json:"name"`
 	Size      int64     `json:"size"`
 	Arrived   time.Time `json:"arrived"`             // when we first noticed it (daemon exposes no timestamp)
-	Source    string    `json:"source,omitempty"`    // "" = taildrop, "link" = drop link
+	Source    string    `json:"source,omitempty"`    // "" = taildrop, "link" = drop link, "local" = sent from this app
 	Sender    string    `json:"sender,omitempty"`    // drop link label, for link drops
 	LinkToken string    `json:"linkToken,omitempty"` // drop link token, for link drops (rule matching)
+	Request   string    `json:"request,omitempty"`   // the file-request item it answers
 }
 
 var (
@@ -198,6 +199,7 @@ type device struct {
 	Relay    string               `json:"relay,omitempty"`   // DERP region ("syd") when relayed
 	CurAddr  string               `json:"curAddr,omitempty"` // current direct address when connected directly
 	Hidden   bool                 `json:"hidden"`            // operator hid it from the send picker (Settings)
+	Self     bool                 `json:"self,omitempty"`    // this machine (ID selfPeer)
 }
 
 // peerTransport summarizes how this machine currently reaches the peer:

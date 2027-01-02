@@ -3,19 +3,23 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
 func TestFileArgsSkipsFlags(t *testing.T) {
-	got := fileArgs([]string{"--lan", "/tmp/a.pdf", "-v", ""})
-	if len(got) != 1 || got[0] != "/tmp/a.pdf" {
-		t.Fatalf("got %v", got)
+	// test.run takes a value and test.v doesn't, like -save-dir and -lan.
+	dir := t.TempDir()
+	abs := filepath.Join(dir, "a.pdf")
+	got := fileArgs([]string{"-test.v", abs, "--test.run", "/skipped", "-test.run=x", "b.pdf", "", "owldrop://x"}, dir)
+	if want := []string{abs, filepath.Join(dir, "b.pdf")}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
 func TestEnqueueShareIgnoresMissing(t *testing.T) {
 	s := newServerDir(&config{SaveDir: t.TempDir()}, t.TempDir())
-	s.enqueueShare([]string{"/no/such/file.bin", t.TempDir()})
+	s.enqueueShare([]string{"/no/such/file.bin", "/"})
 	if n := len(s.pendingShares()); n != 0 {
 		t.Fatalf("pending = %d, want 0", n)
 	}

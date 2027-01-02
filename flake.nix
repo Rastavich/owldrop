@@ -100,6 +100,10 @@
     {
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = [ go pkgs.nodejs pkgs.pkg-config pkgs.gcc ] ++ guiLibs;
+        # GTK aborts the app when a file dialog opens without its schemas.
+        shellHook = ''
+          export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+        '';
       };
 
       packages.x86_64-linux.default =

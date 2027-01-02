@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -33,9 +34,48 @@ func (s *server) saveOne(ctx context.Context, name, dir string, onProgress func(
 	return path, nil
 }
 
-// sendOne pushes a file to a peer via the local daemon, broadcasting
-// progress to the UI hub. size -1 means unknown.
+// sendOne pushes a file to a peer and reports the outcome (UI, history,
+// phone push). size -1 means unknown.
 func (s *server) sendOne(ctx context.Context, id string, peer tailcfg.StableNodeID, name string, size int64, body io.Reader, onProgress func(sent int64)) error {
+	var sent int64
+	err := s.push(ctx, id, peer, name, size, body, func(n int64) {
+		sent = n
+		if onProgress != nil {
+			onProgress(n)
+		}
+	})
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	peerName, peerOS := peerDisplayInfo(peer)
+	s.finishSend(id, peer, peerName, peerOS, name, sent, size, err)
+	return err
+}
+
+// finishSend reports a send's final outcome.
+func (s *server) finishSend(id string, peer tailcfg.StableNodeID, peerName, peerOS, name string, sent, size int64, err error) {
+	ev := sendEvent{Type: "send", ID: id, Peer: peer, Name: name, Sent: sent, Size: size, Done: true}
+	if err != nil {
+		ev.Err = err.Error()
+	}
+	s.hub.broadcast(ev)
+	s.history.recordSend(peerName, peerOS, name, size, err)
+	if err == nil {
+		s.ntfySendDone(peerName, peerOS, name, size)
+	}
+}
+
+// pushStall is how long a push may sit without moving a byte. A device that
+// fell asleep can still look online, and the daemon would wait on it forever.
+var pushStall = 2 * time.Minute
+
+var errPushStalled = errors.New("the device stopped responding")
+
+// push makes one attempt at sending a file via the local daemon, broadcasting
+// progress but not the outcome.
+func (s *server) push(ctx context.Context, id string, peer tailcfg.StableNodeID, name string, size int64, body io.Reader, onProgress func(sent int64)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	cr := &countingReader{r: body}
 	done := make(chan error, 1)
 	go func() {
@@ -45,31 +85,27 @@ func (s *server) sendOne(ctx context.Context, id string, peer tailcfg.StableNode
 	ticker := time.NewTicker(150 * time.Millisecond)
 	defer ticker.Stop()
 	var last int64
+	moved := time.Now()
 	for {
 		select {
 		case err := <-done:
-			ev := sendEvent{Type: "send", ID: id, Peer: peer, Name: name, Sent: cr.n.Load(), Size: size, Done: true}
-			if err != nil {
-				ev.Err = err.Error()
-			}
-			s.hub.broadcast(ev)
 			if onProgress != nil {
 				onProgress(cr.n.Load())
 			}
-			peerName, peerOS := peerDisplayInfo(peer)
-			s.history.recordSend(peerName, peerOS, name, size, err)
-			if err == nil {
-				s.ntfySendDone(peerName, peerOS, name, size)
-			}
 			return err
-		case <-ticker.C:
-			if n := cr.n.Load(); n != last {
-				last = n
-				if onProgress != nil {
-					onProgress(n)
+		case now := <-ticker.C:
+			n := cr.n.Load()
+			if n == last {
+				if now.Sub(moved) > pushStall {
+					return errPushStalled
 				}
-				s.hub.broadcast(sendEvent{Type: "send", ID: id, Peer: peer, Name: name, Sent: n, Size: size})
+				continue
 			}
+			last, moved = n, now
+			if onProgress != nil {
+				onProgress(n)
+			}
+			s.hub.broadcast(sendEvent{Type: "send", ID: id, Peer: peer, Name: name, Sent: n, Size: size})
 		case <-ctx.Done():
 			return ctx.Err()
 		}

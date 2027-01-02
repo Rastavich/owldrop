@@ -6,7 +6,7 @@ import { dismissTailcatIncoming, IS_SHELL } from './api';
 import { queryClient } from './queryClient';
 import { openTailcatReceive, toast, transfersStore, updateSaving, updateSending } from './store';
 import { fmtSize } from './utils';
-import type { SseEvent, TailcatState } from './types';
+import type { OutboxItem, SseEvent, TailcatState } from './types';
 
 let knownNames = new Set<string>();
 
@@ -53,18 +53,33 @@ export function handleSseEvent(ev: SseEvent) {
     }
     case 'send': {
       const cur = transfersStore.get().sending.get(ev.id);
-      if (!cur) break;
-      updateSending(ev.id, {
-        sent: ev.sent,
-        size: ev.size >= 0 ? ev.size : cur.size,
-        done: ev.done ?? cur.done,
-        err: ev.err,
-      });
+      if (cur) {
+        updateSending(ev.id, {
+          sent: ev.sent,
+          size: ev.size >= 0 ? ev.size : cur.size,
+          done: ev.done ?? cur.done,
+          err: ev.err,
+        });
+      } else {
+        const queued = queryClient.getQueryData<OutboxItem[]>(['outbox']) ?? [];
+        const item = queued.find((it) => it.id === ev.id);
+        if (!item) break;
+        if (ev.done && !ev.err) toast(`Sent ${item.name} to ${item.peerName}`);
+        else if (ev.done) toast(`Couldn't send ${item.name} to ${item.peerName}: ${ev.err}`, undefined, 'err');
+        else queryClient.setQueryData(['outbox'], queued.map((it) => (it.id === ev.id ? { ...it, sent: ev.sent } : it)));
+      }
       if (location.hash.startsWith('#/history')) {
         queryClient.invalidateQueries({ queryKey: ['history'] });
       }
       break;
     }
+    case 'outbox':
+      queryClient.invalidateQueries({ queryKey: ['outbox'] });
+      break;
+    case 'droplinks':
+      queryClient.invalidateQueries({ queryKey: ['droplinks'] });
+      if (ev.completed) toast(ev.name ? `${ev.name} has sent everything you asked for` : 'A file request is complete');
+      break;
     case 'sync':
       // A device added/removed a board item — every open page refreshes.
       queryClient.invalidateQueries({ queryKey: ['sync'] });

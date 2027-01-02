@@ -23,7 +23,7 @@ type historyEvent struct {
 	Path   string    `json:"path,omitempty"`
 	Peer   string    `json:"peer,omitempty"`
 	PeerOS string    `json:"peerOS,omitempty"` // target device OS ("android", "ios", …)
-	Source string    `json:"source,omitempty"` // "" = taildrop, "link" = drop link, "tailcat" = tailcat download
+	Source string    `json:"source,omitempty"` // "" = taildrop, "link" = drop link, "local" = sent from this app, "tailcat" = tailcat download
 }
 
 // history is a small append-only log of everything that happened to files.

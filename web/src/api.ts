@@ -1,6 +1,7 @@
 // Typed wrapper around the sidecar's REST API. Every mutating call carries
 // the session token the server injected into the page (window.__CONFIG__,
 // declared in globals.d.ts).
+import type { Folder } from './folders';
 import type {
   AppConfig,
   BrowseResult,
@@ -10,7 +11,9 @@ import type {
   HistoryEvent,
   HistoryStats,
   MullvadState,
+  OutboxItem,
   PageConfig,
+  PendingShare,
   ServeState,
   SyncItem,
   TailcatInspect,
@@ -88,19 +91,42 @@ export const saveInboxFile = (name: string, dir: string, source: string) =>
   api<{ path: string }>('/api/save', { method: 'POST', json: { name, dir, source } });
 export const deleteInboxFile = (name: string, source: string) =>
   api('/api/delete', { method: 'POST', json: { name, source } });
-export const sendFile = (id: string, peer: string, name: string, body: Blob) =>
-  api('/api/send?' + new URLSearchParams({ id, peer, name }), { method: 'POST', body });
+// queue = let the server keep the file and retry by itself. It also does that
+// when the device is offline, and then answers queued: true.
+const sendQuery = (id: string, peer: string, name: string, queue: boolean) =>
+  '?' + new URLSearchParams({ id, peer, name, ...(queue && { queue: '1' }) });
+export const sendFile = (id: string, peer: string, file: File, queue: boolean) =>
+  api<{ queued: boolean }>('/api/send' + sendQuery(id, peer, file.name, queue), { method: 'POST', body: file });
+export const sendFolder = (id: string, peer: string, folder: Folder, queue: boolean) => {
+  const fd = new FormData();
+  for (const { file, path } of folder.files) {
+    // The server reads these in order: each file's details, then its data.
+    fd.append('path', path);
+    fd.append('mtime', String(file.lastModified));
+    fd.append('file', file, file.name);
+  }
+  return api<{ queued: boolean }>('/api/send/folder' + sendQuery(id, peer, folder.name, queue), { method: 'POST', body: fd });
+};
+export const getOutbox = () => api<{ items: OutboxItem[] }>('/api/outbox').then((r) => r.items);
+export const retryOutbox = (id: string) => api('/api/outbox/' + id + '/retry', { method: 'POST' });
+export const cancelOutbox = (id: string) => api('/api/outbox/' + id, { method: 'DELETE' });
 export const openPath = (path: string) => api('/api/open', { method: 'POST', json: { path } });
 export const browse = (path: string) =>
   api<BrowseResult>('/api/browse?path=' + encodeURIComponent(path));
 export const mkdir = (path: string, name: string) =>
   api('/api/mkdir', { method: 'POST', json: { path, name } });
 export const getDropLinks = () => api<{ links: DropLink[] }>('/api/droplinks').then((r) => r.links);
-export const createDropLink = (name: string, ttlMinutes: number, maxUses: number, ratePerMin: number) =>
+export type NewDropLink = { name: string; ttlMinutes: number } & (
+  | { maxUses: number; ratePerMin: number }
+  | { message: string; items: string[] } // a file request
+);
+export const createDropLink = (link: NewDropLink) =>
   api<{ url: string; publicUrl?: string; shareUrl: string; link: DropLink }>('/api/droplinks', {
     method: 'POST',
-    json: { name, ttlMinutes, maxUses, ratePerMin },
+    json: link,
   });
+export const reopenRequestItem = (token: string, item: number) =>
+  api('/api/droplinks/' + token + '/reopen', { method: 'POST', json: { item } });
 export const revokeDropLink = (token: string) =>
   api('/api/droplinks/' + token + '/revoke', { method: 'POST', json: {} });
 export const getFunnel = () => api<FunnelState>('/api/funnel');
@@ -122,6 +148,8 @@ export const tailscaleUp = () => api('/api/tailscale/up', { method: 'POST', json
 export const getMullvad = () => api<MullvadState>('/api/mullvad');
 export const connectMullvad = (id: string) =>
   api('/api/mullvad/connect', { method: 'POST', json: { id } });
+export const setMullvadFavorite = ({ id, favorite }: { id: string; favorite: boolean }) =>
+  api('/api/mullvad/favorite', { method: 'POST', json: { id, favorite } });
 export const disconnectMullvad = () => api('/api/mullvad/disconnect', { method: 'POST', json: {} });
 export const setMullvadLan = (allow: boolean) =>
   api('/api/mullvad/lan', { method: 'POST', json: { allow } });
@@ -140,10 +168,13 @@ export const checkUpdate = () => api<UpdateState>('/api/update/check', { method:
 export const installUpdate = () => api('/api/update/install', { method: 'POST', json: {} });
 export const getPhoneAccess = () => api<{ url: string }>('/api/phone');
 export const getSharePending = () =>
-  api<{ files: { id: string; name: string; size: number }[] }>('/api/share').then((r) => r.files);
+  api<{ files: PendingShare[] }>('/api/share').then((r) => r.files);
+// The desktop app's own folder dialog; empty when cancelled.
+export const pickFolder = () =>
+  api<{ files: PendingShare[] }>('/api/share/pick-folder', { method: 'POST' }).then((r) => r.files);
 export const clearSharePending = () => api('/api/share', { method: 'DELETE' });
 export const sendShareFile = (id: string, peers: string[]) =>
-  api('/api/share/send', { method: 'POST', json: { id, peers } });
+  api<{ queued: string[] }>('/api/share/send', { method: 'POST', json: { id, peers } });
 // Carries share addresses (credentials): the server guards it with
 // guardToken, and api() always sends the session token.
 export const getTailcat = () => api<TailcatState>('/api/tailcat');

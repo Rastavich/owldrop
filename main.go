@@ -115,6 +115,8 @@ type config struct {
 	// can still receive files — this only removes them from where you can
 	// choose a target. Keyed by the tailnet node ID (stable), not the name.
 	HiddenDevices map[string]bool `json:"hidden_devices"`
+	// Mullvad servers pinned to the top of the Mullvad page, by node ID.
+	MullvadFavorites map[string]bool `json:"mullvad_favorites,omitempty"`
 	// Hostnames approved for reverse-proxy access (bedrock against DNS
 	// rebinding: a bare IP in front of a proxy isn't reachable, so the
 	// operator lists the hostname the proxy serves). A trusted domain and
@@ -157,48 +159,20 @@ func migrateConfigDir() {
 
 func loadConfig() *config {
 	migrateConfigDir()
-	// Notify prefs default ON; pointers distinguish "unset" from "false" so
-	// configs written before they existed keep the defaults.
-	var f struct {
-		SaveDir        string          `json:"save_dir"`
-		AutoSave       *bool           `json:"auto_save"`
-		LAN            *bool           `json:"lan"`
-		NotifyArrival  *bool           `json:"notify_arrival"`
-		NotifySave     *bool           `json:"notify_save"`
-		NotifySend     *bool           `json:"notify_send"`
-		NotifyError    *bool           `json:"notify_error"`
-		Telemetry      *bool           `json:"telemetry"`
-		InstallID      string          `json:"install_id"`
-		NtfyTopic      string          `json:"ntfy_topic"`
-		NtfyServer     string          `json:"ntfy_server"`
-		Token          string          `json:"token"`
-		HiddenDevices  map[string]bool `json:"hidden_devices"`
-		TrustedDomains []string        `json:"trusted_domains"`
-		McpEnabled     bool            `json:"mcp_enabled"`
-		McpToken       string          `json:"mcp_token"`
+	// Settings that default ON. Keys missing from the file keep these values.
+	c := &config{
+		NotifyArrival: true,
+		NotifySave:    true,
+		NotifySend:    true,
+		NotifyError:   true,
+		Telemetry:     true,
 	}
 	if b, err := os.ReadFile(configPath()); err == nil {
-		json.Unmarshal(b, &f)
+		if err := json.Unmarshal(b, c); err != nil {
+			log.Printf("reading %s: %v", configPath(), err)
+		}
 	}
-	c := &config{
-		SaveDir:        f.SaveDir,
-		InstallID:      f.InstallID,
-		NtfyTopic:      f.NtfyTopic,
-		NtfyServer:     f.NtfyServer,
-		Token:          f.Token,
-		HiddenDevices:  f.HiddenDevices,
-		TrustedDomains: normalizeDomains(f.TrustedDomains),
-		McpEnabled:     f.McpEnabled,
-		McpToken:       f.McpToken,
-		NotifyArrival:  true,
-		NotifySave:     true,
-		NotifySend:     true,
-		NotifyError:    true,
-		Telemetry:      true,
-	}
-	if f.Telemetry != nil {
-		c.Telemetry = *f.Telemetry
-	}
+	c.TrustedDomains = normalizeDomains(c.TrustedDomains)
 	// First run: mint the anonymous install id and persist it.
 	if c.InstallID == "" {
 		c.InstallID = newInstallID()
@@ -217,24 +191,6 @@ func loadConfig() *config {
 		if err := c.save(); err != nil {
 			log.Printf("saving session token: %v", err)
 		}
-	}
-	if f.AutoSave != nil {
-		c.AutoSave = *f.AutoSave
-	}
-	if f.LAN != nil {
-		c.LAN = *f.LAN
-	}
-	if f.NotifyArrival != nil {
-		c.NotifyArrival = *f.NotifyArrival
-	}
-	if f.NotifySave != nil {
-		c.NotifySave = *f.NotifySave
-	}
-	if f.NotifySend != nil {
-		c.NotifySend = *f.NotifySend
-	}
-	if f.NotifyError != nil {
-		c.NotifyError = *f.NotifyError
 	}
 	if c.SaveDir == "" {
 		c.SaveDir = defaultDownloadsDir()

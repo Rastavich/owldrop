@@ -10,6 +10,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type mullvadNode struct {
 	CityCode    string `json:"cityCode"`
 	Online      bool   `json:"online"`
 	Current     bool   `json:"current"`
+	Favorite    bool   `json:"favorite"`
 }
 
 type mullvadState struct {
@@ -100,6 +102,8 @@ func mullvadInfo(st *ipnstate.Status, prefs *ipn.Prefs) mullvadState {
 		}
 		s.Nodes = append(s.Nodes, n)
 	}
+	// Peers come from a map: without this, servers swap places on every poll.
+	slices.SortFunc(s.Nodes, func(a, b mullvadNode) int { return strings.Compare(a.Host, b.Host) })
 	return s
 }
 
@@ -122,7 +126,46 @@ func fetchMullvad(ctx context.Context) mullvadState {
 
 // handleMullvad serves the current Mullvad state.
 func (s *server) handleMullvad(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, fetchMullvad(r.Context()))
+	st := fetchMullvad(r.Context())
+	s.cfgMu.Lock()
+	for i := range st.Nodes {
+		st.Nodes[i].Favorite = s.cfg.MullvadFavorites[st.Nodes[i].ID]
+	}
+	s.cfgMu.Unlock()
+	writeJSON(w, st)
+}
+
+// handleMullvadFavorite pins a server to the top of the Mullvad page, or
+// unpins it. Kept in config.json so every device that opens the app sees it.
+func (s *server) handleMullvadFavorite(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID       string `json:"id"`
+		Favorite bool   `json:"favorite"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.ID == "" {
+		http.Error(w, "missing server id", http.StatusBadRequest)
+		return
+	}
+	s.cfgMu.Lock()
+	if req.Favorite {
+		if s.cfg.MullvadFavorites == nil {
+			s.cfg.MullvadFavorites = map[string]bool{}
+		}
+		s.cfg.MullvadFavorites[req.ID] = true
+	} else {
+		delete(s.cfg.MullvadFavorites, req.ID)
+	}
+	err := s.cfg.save()
+	s.cfgMu.Unlock()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // handleMullvadConnect selects a Mullvad exit node by peer ID. The ID must

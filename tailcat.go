@@ -629,7 +629,18 @@ func (s *server) stageTailcatPending(r *http.Request, dir string) ([]tailcatFile
 		s.shareMu.Unlock()
 	}
 	dst := filepath.Join(dir, it.Name)
-	if err := linkOrCopy(it.path, dst); err != nil {
+	var err error
+	if it.Folder {
+		var tmp string
+		tmp, _, err = s.outbox.spool(func(w io.Writer) error { return zipDir(r.Context(), w, it.path) })
+		if err == nil {
+			err = linkOrCopy(tmp, dst)
+			os.Remove(tmp)
+		}
+	} else {
+		err = linkOrCopy(it.path, dst)
+	}
+	if err != nil {
 		requeue()
 		return nil, "", err
 	}

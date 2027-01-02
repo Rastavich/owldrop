@@ -35,20 +35,46 @@ export interface Device {
   relay?: string; // DERP region ("syd") when reached via relay
   curAddr?: string; // direct address when connected directly
   hidden?: boolean; // operator hid it from the Send picker (Settings)
+  self?: boolean; // the machine Owldrop runs on
+}
+
+// A send the server is holding until its device can take it (outbox.go).
+export interface OutboxItem {
+  id: string;
+  peer: string;
+  peerName: string;
+  peerOS: string;
+  name: string;
+  size: number;
+  state: 'waiting' | 'sending' | 'failed';
+  offline: boolean;
+  next: string;
+  err?: string;
+  sent: number;
+}
+
+// A file or folder handed over by the OS, waiting for a device.
+export interface PendingShare {
+  id: string;
+  name: string;
+  size: number; // -1 for a folder
+  folder: boolean;
 }
 
 export interface SendTarget {
   id: string;
   name: string;
   os: string;
+  self?: boolean;
 }
 
 export interface WaitingFile {
   name: string;
   size: number;
   arrived: string;
-  source?: string; // "" = taildrop, "link" = drop link
+  source?: string; // "" = taildrop, "link" = drop link, "local" = sent from this app
   sender?: string;
+  request?: string; // the file-request item it answers
 }
 
 export type HistoryKind = 'arrived' | 'saved' | 'deleted' | 'sent' | 'send_failed';
@@ -73,6 +99,11 @@ export interface HistoryStats {
   failed: number;
 }
 
+export interface RequestItem {
+  label: string;
+  files?: string[]; // inbox names of what was sent for it
+}
+
 export interface DropLink {
   token: string;
   name: string;
@@ -85,6 +116,8 @@ export interface DropLink {
   publicUrl?: string;
   autoSaveDir?: string;
   ratePerMin: number;
+  message?: string;
+  items?: RequestItem[]; // set = a file request
 }
 
 export interface ServeState {
@@ -117,6 +150,7 @@ export interface MullvadNode {
   cityCode: string;
   online: boolean;
   current: boolean;
+  favorite: boolean;
 }
 
 export interface MullvadState {
@@ -146,7 +180,9 @@ export interface SaveProgress {
 export interface SendProgress {
   name: string;
   peer: string;
-  peerName?: string;
+  peerName: string;
+  peerOS: string;
+  folder?: boolean;
   sent: number;
   size: number;
   done: boolean;
@@ -176,8 +212,10 @@ export type SseEvent =
       err?: string;
     }
   | { type: 'status'; err?: string }
+  | { type: 'droplinks'; completed?: boolean; name?: string }
   | { type: 'sync' }
   | { type: 'share'; n?: number }
+  | { type: 'outbox' }
   | { type: 'tailcat' }
   | ({ type: 'tcrecv' } & TailcatReceive)
   | { type: 'tcincoming'; addr: string }

@@ -23,6 +23,7 @@ func runApp(ctx context.Context, srv *server, httpSrv *http.Server, addr string)
 	defer serverCancel()
 
 	go srv.watchInbox(serverCtx)
+	go srv.runOutbox(serverCtx)
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

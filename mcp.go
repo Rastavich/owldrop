@@ -207,7 +207,7 @@ var mcpToolList = []mcpTool{
 		InputSchema: mcpObjectSchema(map[string]any{
 			"name":   map[string]any{"type": "string", "description": "File name in the inbox"},
 			"dir":    map[string]any{"type": "string", "description": "Optional directory to save into"},
-			"source": map[string]any{"type": "string", "enum": []string{"", "link"}, "description": "Inbox source: taildrop (default) or link"},
+			"source": map[string]any{"type": "string", "enum": []string{"", "link", "local"}, "description": "The file's source, as list_inbox returns it"},
 		}, "name"),
 	},
 	{
@@ -215,7 +215,7 @@ var mcpToolList = []mcpTool{
 		Description: "Delete a file from the inbox without saving.",
 		InputSchema: mcpObjectSchema(map[string]any{
 			"name":   map[string]any{"type": "string", "description": "File name in the inbox"},
-			"source": map[string]any{"type": "string", "enum": []string{"", "link"}, "description": "Inbox source: taildrop (default) or link"},
+			"source": map[string]any{"type": "string", "enum": []string{"", "link", "local"}, "description": "The file's source, as list_inbox returns it"},
 		}, "name"),
 	},
 	{
@@ -223,7 +223,7 @@ var mcpToolList = []mcpTool{
 		Description: "Read a small inbox file (≤1 MiB) as base64. Use save_file for larger files.",
 		InputSchema: mcpObjectSchema(map[string]any{
 			"name":   map[string]any{"type": "string", "description": "File name in the inbox"},
-			"source": map[string]any{"type": "string", "enum": []string{"", "link"}, "description": "Inbox source: taildrop (default) or link"},
+			"source": map[string]any{"type": "string", "enum": []string{"", "link", "local"}, "description": "The file's source, as list_inbox returns it"},
 		}, "name"),
 	},
 	{
@@ -259,12 +259,14 @@ var mcpToolList = []mcpTool{
 	},
 	{
 		Name:        "create_drop_link",
-		Description: "Create a drop link for uploading a file to this machine. Does not enable Public access.",
+		Description: "Create a drop link for uploading a file to this machine. With items it becomes a file request: a page with a checklist that shows what is still missing (list_drop_links reports the files received per item). Does not enable Public access.",
 		InputSchema: mcpObjectSchema(map[string]any{
 			"name":        map[string]any{"type": "string", "description": "Link label / expected file name"},
 			"ttl_minutes": map[string]any{"type": "number", "description": "Lifetime in minutes (default 60, max 7 days)"},
 			"max_uses":    map[string]any{"type": "integer", "description": "Maximum uploads (0 = unlimited)"},
 			"single":      map[string]any{"type": "boolean", "description": "Single-use link (max_uses=1)"},
+			"items":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "File request: what to ask for, one entry per item (max 20). max_uses and single are ignored."},
+			"message":     map[string]any{"type": "string", "description": "File request: note shown above the checklist"},
 		}, "name"),
 	},
 	{

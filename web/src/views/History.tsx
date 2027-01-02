@@ -192,6 +192,8 @@ function HistoryRow({ session }: { session: Session }) {
     sub.push(' to ' + (failed ? failed.peer : sent ? sent.peer : ''));
   } else if (session.events.some((e) => e.source === 'link')) {
     sub.push(' via drop link');
+  } else if (session.events.some((e) => e.source === 'local')) {
+    sub.push(' from Owldrop');
   } else if (session.events.some((e) => e.source === 'tailcat')) {
     sub.push(' via tailcat');
   }

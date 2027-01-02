@@ -148,6 +148,11 @@ type server struct {
 	shareMu sync.Mutex
 	shares  []pendingShare // files handed over by the OS share sheet / Open With
 
+	outbox *outbox // sends waiting for their device (outbox.go)
+	// pickFolder opens the native folder dialog ("" = cancelled); set by the
+	// desktop shell, nil in server builds.
+	pickFolder func() (string, error)
+
 	// HTTP listener ownership: the shell hands the listener to serveHTTP,
 	// and LAN-mode toggles rebind it without restarting the process.
 	listenerMu sync.Mutex
@@ -190,8 +195,10 @@ func newServerDir(cfg *config, dataDir string) *server {
 		autosaving:   map[string]bool{},
 		autosaveFail: map[string]time.Time{},
 		tailcat:      newTailcatManager(filepath.Join(dataDir, "tailcat-shares")),
+		outbox:       newOutbox(filepath.Join(dataDir, "outbox")),
 	}
 	s.tailcat.onChange = s.broadcastTailcat
+	s.outbox.onChange = func() { s.hub.broadcast(map[string]any{"type": "outbox"}) }
 	return s
 }
 
@@ -366,6 +373,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/save", s.guardPOST(s.handleSave))
 	mux.HandleFunc("/api/delete", s.guardPOST(s.handleDelete))
 	mux.HandleFunc("/api/send", s.guard(s.handleSend))
+	mux.HandleFunc("/api/send/folder", s.guardPOST(s.handleSendFolder))
+	mux.HandleFunc("/api/outbox", s.guard(s.handleOutbox))
+	mux.HandleFunc("/api/outbox/", s.guard(s.handleOutbox))
 	mux.HandleFunc("/api/open", s.guardPOST(s.handleOpen))
 	mux.HandleFunc("/api/history", s.guard(s.handleHistory))
 	mux.HandleFunc("/api/droplinks", s.guard(s.handleDropLinks))
@@ -378,6 +388,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/mullvad/connect", s.guard(s.handleMullvadConnect))
 	mux.HandleFunc("/api/mullvad/disconnect", s.guard(s.handleMullvadDisconnect))
 	mux.HandleFunc("/api/mullvad/lan", s.guard(s.handleMullvadLan))
+	mux.HandleFunc("/api/mullvad/favorite", s.guardPOST(s.handleMullvadFavorite))
 	mux.HandleFunc("/api/ntfy/test", s.guard(s.handleNtfyTest))
 	mux.HandleFunc("/api/open-external", s.guard(s.handleOpenExternal))
 	mux.HandleFunc("/api/update", s.guard(s.handleUpdate))
@@ -389,6 +400,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/phone", s.guard(s.handlePhoneAccess))
 	mux.HandleFunc("/api/share", s.guard(s.handleSharePending))
 	mux.HandleFunc("/api/share/send", s.guard(s.handleShareSend))
+	mux.HandleFunc("/api/share/pick-folder", s.guardPOST(s.handlePickFolder))
 	mux.HandleFunc("/api/tailcat", s.guardToken(s.handleTailcat))
 	mux.HandleFunc("/api/tailcat/shares", s.guard(s.handleTailcatShares))
 	mux.HandleFunc("/api/tailcat/shares/", s.guard(s.handleTailcatShares))
@@ -435,6 +447,26 @@ func (s *server) handleDropLinks(w http.ResponseWriter, r *http.Request) {
 		}
 		token := strings.TrimSuffix(rest, "/revoke")
 		s.drops.revoke(token)
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	// Ask for a request item again: POST /api/droplinks/<token>/reopen {"item": n}
+	if rest := strings.TrimPrefix(r.URL.Path, "/api/droplinks/"); rest != r.URL.Path && strings.HasSuffix(rest, "/reopen") {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		req := struct {
+			Item int `json:"item"`
+		}{Item: -1}
+		if err := decodeJSON(r, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := s.drops.reopenItem(strings.TrimSuffix(rest, "/reopen"), req.Item); err != nil {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
 		writeJSON(w, map[string]any{"ok": true})
 		return
 	}
@@ -490,6 +522,9 @@ func (s *server) handleDropLinks(w http.ResponseWriter, r *http.Request) {
 			TTLMin     int    `json:"ttlMinutes"`
 			MaxUses    int    `json:"maxUses"`    // 0 = unlimited
 			RatePerMin int    `json:"ratePerMin"` // 0 = unlimited
+			// A checklist makes it a file request; the two limits don't apply.
+			Message string   `json:"message"`
+			Items   []string `json:"items"`
 		}
 		if err := decodeJSON(r, &req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -501,7 +536,18 @@ func (s *server) handleDropLinks(w http.ResponseWriter, r *http.Request) {
 		if req.TTLMin > 7*24*60 {
 			req.TTLMin = 7 * 24 * 60
 		}
-		l := s.drops.create(req.Name, time.Duration(req.TTLMin)*time.Minute, req.MaxUses, req.RatePerMin)
+		message, items, err := newRequest(req.Message, req.Items)
+		if err != nil {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		ttl := time.Duration(req.TTLMin) * time.Minute
+		var l *dropLink
+		if len(items) > 0 {
+			l = s.drops.createRequest(req.Name, ttl, message, items)
+		} else {
+			l = s.drops.create(req.Name, ttl, req.MaxUses, req.RatePerMin)
+		}
 		local := s.dropBaseURL() + "drop/" + l.Token
 		var pub string
 		if base := s.funnelPublicURL(); s.funnelEnabled() && base != "" {
@@ -728,7 +774,7 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleDevices(w http.ResponseWriter, r *http.Request) {
-	devs, err := s.tsDevicesVisible(r.Context())
+	devs, err := s.sendTargets(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -785,6 +831,20 @@ func (s *server) handleDeviceHidden(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// sendTargets is what the Send page offers: this machine, then the devices
+// the operator hasn't hidden.
+func (s *server) sendTargets(ctx context.Context) ([]device, error) {
+	devs, err := s.tsDevicesVisible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self := device{ID: selfPeer, Name: "This machine", Online: true, Taildrop: "available", Self: true}
+	if st, err := tsClient.StatusWithoutPeers(ctx); err == nil && st.Self != nil {
+		self.Name, self.OS = st.Self.HostName, st.Self.OS
+	}
+	return append([]device{self}, devs...), nil
+}
+
 // tsDevicesVisible returns the tailnet devices the operator hasn't hidden —
 // the list the Send tab and the tray quick-send actually offer.
 func (s *server) tsDevicesVisible(ctx context.Context) ([]device, error) {
@@ -821,7 +881,7 @@ func (s *server) tsDevicesAll(ctx context.Context) ([]device, error) {
 func (s *server) broadcastDevices() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if devs, err := s.tsDevicesVisible(ctx); err == nil {
+	if devs, err := s.sendTargets(ctx); err == nil {
 		s.hub.broadcast(devicesEvent{Type: "devices", Devices: devs})
 	}
 }
@@ -1072,7 +1132,7 @@ func (s *server) handleSave(w http.ResponseWriter, r *http.Request) {
 	if dir == "" {
 		dir = s.saveDir()
 	}
-	if req.Source == "link" {
+	if storedSource(req.Source) {
 		path, err := s.linkSave(req.Name, dir)
 		if err != nil {
 			writeErr(w, err)
@@ -1103,7 +1163,7 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad file name", http.StatusBadRequest)
 		return
 	}
-	if req.Source == "link" {
+	if storedSource(req.Source) {
 		if err := s.deleteLinkFile(req.Name); err != nil {
 			if errors.Is(err, errNoSuchLinkFile) {
 				http.Error(w, err.Error(), http.StatusNotFound)
@@ -1139,13 +1199,14 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	size := r.ContentLength
-	err := s.sendOne(r.Context(), id, peer, name, size, r.Body, nil)
+	queued, err := s.deliver(r.Context(), sendReq{
+		ID: id, Peer: peer, Name: name, Size: r.ContentLength, Body: r.Body, Queue: r.URL.Query().Has("queue"),
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true, "queued": queued})
 }
 
 // historyStats summarizes the event log for the History tab header.
@@ -1297,8 +1358,10 @@ func (s *server) maybeAutoSave(ctx context.Context, files []waitingFile) {
 				s.autosaveMu.Unlock()
 			}()
 			var err error
-			if f.Source == "link" {
-				_, err = s.linkSave(f.Name, dir)
+			if storedSource(f.Source) {
+				if _, err = s.linkSave(f.Name, dir); err == nil {
+					s.broadcastInboxNow()
+				}
 			} else {
 				_, err = s.saveOne(ctx, f.Name, dir, nil)
 			}
